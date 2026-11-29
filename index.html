@@ -2526,6 +2526,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
           <option value="bfex">Fairs: BFEX</option>
           <option value="margin">Fairs: OC Safety Margin</option>
           <option value="blend">Fairs: OC/BB Blend</option>
+          <option value="bb">Fairs: BookieBashing</option>
         </select>
         <div data-sort-group="calc-ev" style="display:flex;border:0.5px solid var(--border);border-radius:var(--radius);overflow:hidden">
           <button onclick="setBaSort('calc-ev','ev')" data-sort="ev" style="background:none;border:none;padding:7px 12px;font-size:12.5px;color:var(--text2);cursor:pointer;font-family:inherit">Best EV%</button>
@@ -2540,7 +2541,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     <div id="cev-removed-panel" class="card" style="display:none;padding:12px 14px;margin-top:10px"></div>
     <div id="cev-status"></div>
     <div id="cev-results" style="display:none;margin-top:10px">
-      <div class="card"><div style="overflow-x:auto"><table class="dt" style="min-width:940px"><thead><tr><th>Time</th><th>Match</th><th>Market</th><th>Selection</th><th class="r">AGS/SOT fair</th><th class="r">BFEX traded</th><th class="r">Fair</th><th class="r">Bookie</th><th class="r">Odds</th><th class="r" title="When this row's bookmaker price was last fetched/confirmed by our scrapers (hover a time for details). Green under 15 min, amber under 60 min, red older.">Checked</th><th class="r">EV%</th><th class="ba-watch-col">Placed?</th><th class="r"></th></tr></thead><tbody id="cev-tbody"></tbody></table></div></div>
+      <div class="card"><div style="overflow-x:auto"><table class="dt" style="min-width:940px"><thead><tr><th>Time</th><th>Match</th><th>Market</th><th>Selection</th><th class="r">AGS/SOT fair</th><th class="r" title="BookieBashing's OWN AGS / SOT-1+ fair for this player — display only, never part of the main calculation (pick 'Fairs: BookieBashing' to price the whole table off it). Blank = BB has no price for the player.">BB AGS/SOT</th><th class="r">BFEX traded</th><th class="r">Fair</th><th class="r">Bookie</th><th class="r">Odds</th><th class="r" title="When this row's bookmaker price was last fetched/confirmed by our scrapers (hover a time for details). Green under 15 min, amber under 60 min, red older.">Checked</th><th class="r">EV%</th><th class="ba-watch-col">Placed?</th><th class="r"></th></tr></thead><tbody id="cev-tbody"></tbody></table></div></div>
     </div>
     <div id="calc-ev-stats-panel" style="display:none;margin-top:14px"></div>
     <div class="note"><i class="ti ti-info-circle"></i> Markets with no direct Betfair equivalent — Header and Outside-the-Box goal (Oddschecker, auto-detected, no more manual market IDs) and Left Foot/Right Foot/6 Yard Box (William Hill) — all vs a BFEX-AGS-derived fair, sorted by EV%. Direct BFEX comparisons (AGS/FGS/Cards/SOT) live on the <a href="javascript:void(0)" onclick="baTab('oc-ev')">Normal +EV</a> tab instead. Header/OTB goal rows show every +EV bookmaker (up to the top 3 price tiers, tied prices on one line) under Bookie — the Odds column stays the single best price.</div>
@@ -2785,6 +2786,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
           <option value="bfex">Fairs: BFEX</option>
           <option value="margin">Fairs: OC Safety Margin</option>
           <option value="blend">Fairs: OC/BB Blend</option>
+          <option value="bb">Fairs: BookieBashing</option>
         </select>
         <div data-sort-group="watch" style="display:flex;border:0.5px solid var(--border);border-radius:var(--radius);overflow:hidden">
           <button onclick="setBaSort('watch','ev')" data-sort="ev" style="background:none;border:none;padding:7px 12px;font-size:12.5px;color:var(--text2);cursor:pointer;font-family:inherit">Best EV%</button>
@@ -15900,6 +15902,10 @@ async function scanAllCalcEV(statusEl, opts) {
       // displayed fair/EV without a re-scan. bestFair/bestEv above stay the OFFICIAL
       // (BFEX-priority) values until the dropdown overrides them — see applyFairsSource().
       bfexFair: b.bfexFair, ocBbBlendFair: b.ocBbBlendFair, ocSafetyMarginFair: b.ocSafetyMarginFair,
+      // bbFair / baseBbFair (2026-11-29): the same bet / its AGS-SOT base built purely off
+      // BookieBashing's own fair — 4th Fairs-source option + the "BB AGS/SOT" column. Null when
+      // BB has no price for the player.
+      bbFair: b.bbFair, baseBbFair: b.baseBbFair,
       // The BASE (AGS/SOT-1+) market's OWN 3-way split (2026-09-17) — lets the Source Fair
       // column (baseFair, shown separately from the main Fair column) switch with the
       // dropdown too, instead of always sitting on the official BFEX-priority base value.
@@ -15932,6 +15938,12 @@ function recordCalcEvBets(bets) {
     selection: b.player, selId: String(b.playerId),
     fair: b.bestFair, bookie: ocBookieName(b.bookie), odds: parseFloat(b.ocOdds) || null,
     ev: b.bestEv, xg: b.xg != null ? b.xg : null,
+    // Source-fair logging (2026-11-29): the base AGS/SOT fair behind this bet + which source it
+    // came from + every candidate source, for calibrating the AGS source against outcomes later.
+    baseFair: b.baseFair != null ? b.baseFair : null, baseSource: b.source || null,
+    baseBfexFair: b.baseBfexFair != null ? b.baseBfexFair : null,
+    baseBlendFair: b.baseOcBbBlendFair != null ? b.baseOcBbBlendFair : null,
+    baseBbFair: b.baseBbFair != null ? b.baseBbFair : null, bbFair: b.bbFair != null ? b.bbFair : null,
   })).filter(r => r.odds);
   if (!rows.length) return;
   ledgerApi('calc-ev-bets/ingest', {
@@ -16215,6 +16227,7 @@ function onFairsSourceChange(v) {
 function fairsSourceFairValue(obj, source) {
   if (source === 'bfex') return obj.bfexFair;
   if (source === 'margin') return obj.ocSafetyMarginFair;
+  if (source === 'bb') return obj.bbFair; // BookieBashing's own fair only (2026-11-29)
   return obj.ocBbBlendFair; // 'blend' — also the fallback for an unrecognised value
 }
 // Same idea, against the BASE (AGS/SOT-1+) market's own 3-way split rather than the derived
@@ -16223,9 +16236,10 @@ function fairsSourceFairValue(obj, source) {
 function baseFairsSourceValue(obj, source) {
   if (source === 'bfex') return obj.baseBfexFair;
   if (source === 'margin') return obj.baseOcSafetyMarginFair;
+  if (source === 'bb') return obj.baseBbFair;
   return obj.baseOcBbBlendFair;
 }
-const FAIRS_SOURCE_LABEL = { bfex: 'BFEX', margin: 'OC Margin', blend: 'OC/BB' };
+const FAIRS_SOURCE_LABEL = { bfex: 'BFEX', margin: 'OC Margin', blend: 'OC/BB', bb: 'BB' };
 // Recomputes fair/EV for each bet off the currently-selected source, AND the Source Fair
 // column's own baseFair (2026-09-17 — previously that stayed pinned to the original official
 // BFEX-priority base price no matter what was selected, which looked like the dropdown wasn't
@@ -16250,6 +16264,7 @@ function fairsSourceNoCalcReason(bet, source) {
   const others = Object.keys(FAIRS_SOURCE_LABEL).filter(s => s !== source)
     .map(s => [s, fairsSourceFairValue(bet, s)]).filter(([, v]) => v != null && isFinite(v));
   return `No ${label} fair — ` + (source === 'bfex' ? 'no usable BFEX price for this market'
+    : source === 'bb' ? 'BookieBashing has no fair for this player/market right now'
     : 'Oddschecker has no prices for this market right now')
     + (others.length ? ` (${others.map(([s, v]) => `${FAIRS_SOURCE_LABEL[s]} fair ${Number(v).toFixed(2)}`).join(', ')})` : '');
 }
@@ -16597,7 +16612,7 @@ function renderEVResults(bets) {
 
   cevRenderedBets = bets;
   if (!bets.length) {
-    tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;color:var(--text3);padding:32px;font-size:13px">No +EV bets found</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="14" style="text-align:center;color:var(--text3);padding:32px;font-size:13px">No +EV bets found</td></tr>`;
     resultsEl.style.display = '';
     return;
   }
@@ -16646,6 +16661,7 @@ function renderEVResults(bets) {
       <td style="font-size:12px;color:var(--text2)">${bet.market}</td>
       <td style="font-weight:500">${bet.player}${(bet.playerId && !bet.noCalc && cevStatsText(bet.market, null) !== '') ? `<div class="cev-stats" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;min-height:14px"></div>${CEV_L5_FIELD[bet.market] ? `<div class="cev-l5" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;display:flex;align-items:center;gap:4px;min-height:15px;margin-top:2px"></div>` : ''}` : ''}</td>
       <td class="r tn" style="color:var(--text2)">${baseFairCell}</td>
+      <td class="r tn" style="color:var(--text3)"${(bet.baseBbFair && bet.baseFair) ? ` title="BB fair is ${(bet.baseBbFair / bet.baseFair).toFixed(2)}x the AGS/SOT fair shown to its left"` : ''}>${bet.baseBbFair ? Number(bet.baseBbFair).toFixed(2) : '—'}</td>
       <td class="r tn" style="color:var(--text2)">${bfexMatchedLabel}</td>
       <td class="r tn" style="font-weight:500"${bet.noCalcReason ? ` title="${escapeHtml(bet.noCalcReason)}"` : ''}>${fairLabel}</td>
       <td class="r" style="font-size:12px;color:var(--text2);line-height:1.5">${bookieLinesHtml(bet)}</td>
