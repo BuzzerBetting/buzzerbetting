@@ -2535,6 +2535,9 @@ tr.ba-placed > td{background:var(--green-bg) !important}
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-size:12.5px;color:var(--text2)">
           <input type="checkbox" id="calc-ev-stats-toggle" onchange="setCalcEvStatsToggle(this.checked)"> Bet stats
         </label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-size:12.5px;color:var(--text2)" title="Show only bets that are +EV on each of the player's own seasons (this, last, the one before). Every bet is still logged either way.">
+          <input type="checkbox" id="calc-ev-hist-toggle" checked onchange="setCalcEvHistOnly(this.checked)"> History criteria only
+        </label>
         <button id="cev-removed-btn" onclick="toggleCevRemoved()" title="Bets you've removed that haven't kicked off yet" style="display:flex;align-items:center;gap:6px;background:var(--surface);color:var(--text2);border:.5px solid var(--border);border-radius:var(--radius);padding:8px 14px;font-size:13px;cursor:pointer;font-family:inherit"><i class="ti ti-eye-off"></i> Removed (0)</button>
       </div>
     </div>
@@ -15906,6 +15909,7 @@ async function scanAllCalcEV(statusEl, opts) {
       // BookieBashing's own fair — 4th Fairs-source option + the "BB AGS/SOT" column. Null when
       // BB has no price for the player.
       bbFair: b.bbFair, baseBbFair: b.baseBbFair, baseBbPre: !!b.baseBbPre, // baseBbPre = BB fair is the PRE-lineup number (orange)
+      histP: b.histP || null, // per-season own-record chances [this, last, before] — History criteria (2026-11-29)
       // The BASE (AGS/SOT-1+) market's OWN 3-way split (2026-09-17) — lets the Source Fair
       // column (baseFair, shown separately from the main Fair column) switch with the
       // dropdown too, instead of always sitting on the official BFEX-priority base value.
@@ -15932,6 +15936,27 @@ async function scanAllCalcEV(statusEl, opts) {
 // dedups on (matchId, market, selection) and keeps only the first-seen fair/odds/xG, so repeat
 // scans of an unchanged bet are safely no-ops. Rows missing matchId/playerId (a feed that hasn't
 // deployed the field yet, or a noCalc 6-Yard-Box row with no fair odds) are skipped.
+// History criteria (2026-11-29, user): a bet passes when the player's OWN record, taken one season
+// at a time (this season, last season, the one before — no overlap), is +EV at the offered odds
+// in every season that exists (all 3, or this + last when the third has no minutes). P per season
+// = P(>=1 in an 80-min game) from his per-minute method rate (goal methods: method xG; SOT
+// methods: on-target counts), computed in gsm_fair.history_season_p. Returns true / false, or
+// null when untestable (fewer than this + last season of minutes, or a market with no history
+// field e.g. Assist). Every bet is still LOGGED; this only drives what the Calc table displays
+// and the separate pass/fail P/L tracking.
+function calcEvHistPass(b, odds) {
+  const p = b && b.histP;
+  if (!Array.isArray(p) || !(odds > 0)) return null;
+  const ok = x => typeof x === 'number' && isFinite(x);
+  const seasons = ok(p[0]) && ok(p[1]) ? (ok(p[2]) ? [p[0], p[1], p[2]] : [p[0], p[1]]) : null;
+  if (!seasons) return null;
+  return seasons.every(x => odds * x > 1);
+}
+function calcEvHistOnly(){ try { return localStorage.getItem('bb_calc_ev_hist_only') !== '0'; } catch(e) { return true; } }
+function setCalcEvHistOnly(on){
+  try { localStorage.setItem('bb_calc_ev_hist_only', on ? '1' : '0'); } catch(e) {}
+  if (typeof cevLastBets !== 'undefined' && cevLastBets) renderEVResults(cevLastBets);
+}
 function recordCalcEvBets(bets) {
   const rows = bets.filter(b => !b.noCalc && b.matchId && b.playerId && b.bestFair && b.bestEv != null).map(b => ({
     matchId: String(b.matchId), match: b.match, kickoff: b.t, market: b.market,
@@ -15945,6 +15970,7 @@ function recordCalcEvBets(bets) {
     baseBlendFair: b.baseOcBbBlendFair != null ? b.baseOcBbBlendFair : null,
     baseBbFair: b.baseBbFair != null ? b.baseBbFair : null, bbFair: b.bbFair != null ? b.bbFair : null,
     baseBbPre: !!b.baseBbPre,
+    histP: b.histP || null, histPass: calcEvHistPass(b, parseFloat(b.ocOdds)),
   })).filter(r => r.odds);
   if (!rows.length) return;
   ledgerApi('calc-ev-bets/ingest', {
@@ -15964,6 +15990,8 @@ function setCalcEvStatsToggle(on){
   if (on) loadCalcEvStats();
 }
 function syncCalcEvStatsToggle(){
+  const hcb = document.getElementById('calc-ev-hist-toggle');
+  if (hcb) hcb.checked = calcEvHistOnly();
   const cb = document.getElementById('calc-ev-stats-toggle');
   const on = calcEvStatsOn();
   if (cb) cb.checked = on;
@@ -16054,6 +16082,20 @@ function renderCalcEvStats(d){
         <div class="card" style="padding:10px 12px"><div style="font-size:10.5px;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">Expected (EV)</div><div style="font-size:18px;font-weight:700;color:${(o.evGbp||0)>=0?'var(--green)':'var(--red)'}">${plFmt(o.evGbp||0)}</div></div>
         <div class="card" style="padding:10px 12px"><div style="font-size:10.5px;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">P/L</div><div style="font-size:18px;font-weight:700;color:${plCol}">${plFmt(o.pl||0)}</div></div>
       </div>
+      ${(() => {
+        const h = d.history || {};
+        const grp = (name, g, note) => {
+          g = g || {}; const roi = g.settled ? (g.pl / (g.settled * 50)) * 100 : null;
+          return `<tr><td style="font-size:12.5px" title="${note}">${name}</td><td class="r tn">${g.total || 0}</td><td class="r tn">${g.settled || 0}</td><td class="r tn">${g.wins || 0}</td><td class="r tn">${(g.expWins || 0).toFixed(1)}</td><td class="r tn" style="color:${(g.pl||0)>=0?'var(--green)':'var(--red)'}">${plFmt(g.pl || 0)}</td><td class="r tn">${roi == null ? '—' : roi.toFixed(1) + '%'}</td></tr>`;
+        };
+        return `<div style="font-size:12.5px;font-weight:600;margin:4px 0 6px">History criteria — tracked separately (+EV on each of the player's own seasons)</div>
+        <div style="overflow-x:auto;margin-bottom:14px"><table class="dt" style="min-width:560px"><thead><tr><th>Group</th><th class="r">Bets</th><th class="r">Settled</th><th class="r">Won</th><th class="r" title="Winners the posted fairs expected">Exp. won</th><th class="r">P/L</th><th class="r">ROI</th></tr></thead><tbody>
+          ${grp('Passes criteria (displayed)', h.pass, 'In every season that exists, odds x the player\'s own chance is above 1')}
+          ${grp('Fails criteria', h.fail, 'Tested, but at least one season is -EV on his own record. Hidden from the table, still logged')}
+          ${grp('Not tested / not covered', h.untested, 'Under 2 seasons of minutes, a market with no history (Assist etc.), or logged before 29 Nov 2026')}
+        </tbody></table></div>
+        ${(h.byMarket || []).length ? `<div style="font-size:12px;color:var(--text2);margin:-6px 0 14px">Passing bets by market: ${h.byMarket.map(m => `${escapeHtml(m.market)} ${m.wins}/${m.settled} won, ${plFmt(m.pl)}`).join(' · ')}</div>` : ''}`;
+      })()}
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px">
         <div class="card" style="padding:10px 12px"><div style="font-size:10.5px;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">Header Goal — accum. realized xG</div><div style="font-size:16px;font-weight:700">${(d.headerXg||0).toFixed(2)}</div></div>
         <div class="card" style="padding:10px 12px"><div style="font-size:10.5px;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">OTB Goal — accum. realized xG</div><div style="font-size:16px;font-weight:700">${(d.otbXg||0).toFixed(2)}</div></div>
@@ -16596,6 +16638,12 @@ function renderEVResults(bets) {
   // disabled-book remap, which re-prices a row at the next-best allowed book's lower odds.
   if (typeof baBookEnabled === 'function') bets = bets.map(remapToAllowedBook).filter(Boolean);
   bets = bets.filter(b => b.noCalc || b.baseFairOverridden || (typeof b.bestEv === 'number' && isFinite(b.bestEv) && b.bestEv >= calcEvMinPct(b.market)));
+  // 2026-11-29 (user): show only bets that meet the History criteria (+EV on each of the player's
+  // own seasons). Logging (recordCalcEvBets) already ran on the UNFILTERED list, so the full
+  // method keeps building its sample; untestable / uncovered bets are hidden here too, and the
+  // "History criteria only" checkbox brings everything back. Boost-feed (OC Price Boost) and
+  // manual-override rows are never hidden.
+  if (calcEvHistOnly()) bets = bets.filter(b => b.noCalc || b.baseFairOverridden || b.boost || calcEvHistPass(b, parseFloat(b.ocOdds)) === true);
   // 2026-10-24 (user): a row only shows until its kickoff — baKickoffClock re-renders the minute it passes.
   bets = bets.filter(b => !gvKickoffPassed(b.d, b.t));
   // 2026-11-01 (user): per-user Remove (X) — hidden for this user only until kickoff.
