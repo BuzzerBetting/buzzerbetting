@@ -177,7 +177,7 @@ const CALC_EV_HIGH_EDGE_GOAL_MARKETS = new Set(['OTB', 'Left Foot Goal', 'Right 
 const CALC_EV_SOT_MARKETS = new Set(['Headed SOT', 'OTB SOT', 'Left Foot SOT', 'Right Foot SOT', 'Inside Box SOT']);
 function calcEvMinPct(market) {
   if (CALC_EV_HIGH_EDGE_GOAL_MARKETS.has(market)) return 75.0;
-  if (CALC_EV_SOT_MARKETS.has(market)) return 20.0;
+  if (CALC_EV_SOT_MARKETS.has(market)) return 30.0; // 2026-11-29: 20 -> 30, match index.html
   if (market === 'Header') return 20.0;
   return 5.0;
 }
