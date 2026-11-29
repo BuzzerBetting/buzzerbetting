@@ -175,12 +175,16 @@ export const handler = async (event) => {
       };
     }
 
+    // Exact normalised-name match FIRST, fuzzy only as a fallback (2026-11-29): the old plain fuzzy .find()
+    // returned the first loose match, so "Juninho" (a mononym entry) swallowed the stat odds of "Juninho
+    // Capixaba" (9 books of SOT 1+) and of "Juninho Ferreira" -- the full-name entry kept none.
+    const findKey = (name) => Object.keys(playerOdds).find(k => norm(k) === norm(name)) || Object.keys(playerOdds).find(k => fuzzyMatch(k, name));
     const sots = match.sots || [];
     for (const entry of sots) {
       const sotName = entry.selection?.name;
       const sotBack = entry.back;
       if (!sotName || !sotBack) continue;
-      const matchedKey = Object.keys(playerOdds).find(k => fuzzyMatch(k, sotName));
+      const matchedKey = findKey(sotName);
       if (matchedKey) {
         if (!playerOdds[matchedKey].sot || sotBack < playerOdds[matchedKey].sot)
           playerOdds[matchedKey].sot = sotBack;
@@ -209,7 +213,7 @@ export const handler = async (event) => {
       }
       // attach onto the matching playerOdds entry; create a bare one if BB only has stat odds.
       for (const slot of Object.values(byName)) {
-        const matchedKey = Object.keys(playerOdds).find(k => fuzzyMatch(k, slot.name));
+        const matchedKey = findKey(slot.name);
         const target = matchedKey
           ? playerOdds[matchedKey]
           : (playerOdds[slot.name] = { name: slot.name, fgs: null, ags: null, agsRaw: null, agsSource: null, bfexAgs: null, sot: null });
