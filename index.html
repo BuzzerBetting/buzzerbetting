@@ -15905,7 +15905,7 @@ async function scanAllCalcEV(statusEl, opts) {
       // bbFair / baseBbFair (2026-11-29): the same bet / its AGS-SOT base built purely off
       // BookieBashing's own fair — 4th Fairs-source option + the "BB AGS/SOT" column. Null when
       // BB has no price for the player.
-      bbFair: b.bbFair, baseBbFair: b.baseBbFair,
+      bbFair: b.bbFair, baseBbFair: b.baseBbFair, baseBbPre: !!b.baseBbPre, // baseBbPre = BB fair is the PRE-lineup number (orange)
       // The BASE (AGS/SOT-1+) market's OWN 3-way split (2026-09-17) — lets the Source Fair
       // column (baseFair, shown separately from the main Fair column) switch with the
       // dropdown too, instead of always sitting on the official BFEX-priority base value.
@@ -15944,6 +15944,7 @@ function recordCalcEvBets(bets) {
     baseBfexFair: b.baseBfexFair != null ? b.baseBfexFair : null,
     baseBlendFair: b.baseOcBbBlendFair != null ? b.baseOcBbBlendFair : null,
     baseBbFair: b.baseBbFair != null ? b.baseBbFair : null, bbFair: b.bbFair != null ? b.bbFair : null,
+    baseBbPre: !!b.baseBbPre,
   })).filter(r => r.odds);
   if (!rows.length) return;
   ledgerApi('calc-ev-bets/ingest', {
@@ -16661,7 +16662,7 @@ function renderEVResults(bets) {
       <td style="font-size:12px;color:var(--text2)">${bet.market}</td>
       <td style="font-weight:500">${bet.player}${(bet.playerId && !bet.noCalc && cevStatsText(bet.market, null) !== '') ? `<div class="cev-stats" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;min-height:14px"></div>${CEV_L5_FIELD[bet.market] ? `<div class="cev-l5" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;display:flex;align-items:center;gap:4px;min-height:15px;margin-top:2px"></div>` : ''}` : ''}</td>
       <td class="r tn" style="color:var(--text2)">${baseFairCell}</td>
-      <td class="r tn" style="color:var(--text3)"${(bet.baseBbFair && bet.baseFair) ? ` title="BB fair is ${(bet.baseBbFair / bet.baseFair).toFixed(2)}x the AGS/SOT fair shown to its left"` : ''}>${bet.baseBbFair ? Number(bet.baseBbFair).toFixed(2) : '—'}</td>
+      <td class="r tn" style="color:${bet.baseBbPre ? 'var(--amber)' : 'var(--text3)'};${bet.baseBbPre ? 'font-weight:600' : ''}"${bet.baseBbFair ? ` title="${bet.baseBbPre ? 'PRE-lineup BB fair (post-lineup not available) — includes the chance the player does not start, so it reads long. ' : ''}${bet.baseFair ? `BB fair is ${(bet.baseBbFair / bet.baseFair).toFixed(2)}x the AGS/SOT fair shown to its left` : ''}"` : ''}>${bet.baseBbFair ? Number(bet.baseBbFair).toFixed(2) : '—'}</td>
       <td class="r tn" style="color:var(--text2)">${bfexMatchedLabel}</td>
       <td class="r tn" style="font-weight:500"${bet.noCalcReason ? ` title="${escapeHtml(bet.noCalcReason)}"` : ''}>${fairLabel}</td>
       <td class="r" style="font-size:12px;color:var(--text2);line-height:1.5">${bookieLinesHtml(bet)}</td>
