@@ -1030,6 +1030,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <div id="bets-add-form-wrap" style="display:none;margin-top:16px"></div>
     </div>
 
+    <div id="dogbot-catcher-wrap" style="display:none"></div>
     <div id="bets-tracker-wrap"></div>
 
     <!-- Viper Horses bespoke view (Singles/Doubles/Trebles/4-Folds + screenshot filing) —
@@ -9074,6 +9075,7 @@ function onBetsTypeChange() {
   document.getElementById('bets-add-card').style.display = isViper ? 'none' : '';
   document.getElementById('bets-tracker-wrap').style.display = isViper ? 'none' : '';
   document.getElementById('bets-viper-wrap').style.display = isViper ? 'block' : 'none';
+  if (isViper) updateDogbotCatcherVisibility('');
   if (isViper) {
     btDetailType = null;
     ['crn-discord-card', 'crn-export-card'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
@@ -9083,6 +9085,7 @@ function onBetsTypeChange() {
     return;
   }
 
+  updateDogbotCatcherVisibility(key);
   selectBetType(key, item ? item.label : key);
   document.getElementById('bets-add-form-wrap').style.display = 'none';
   document.getElementById('bets-add-chevron').className = 'ti ti-chevron-down';
@@ -13456,6 +13459,413 @@ function viperAccByCode(code, bookie) {
   if (!matches.length) return null;
   if (matches.length === 1) return matches[0];
   return matches.find(a => viperBookieMatch(a.bookie, bookie)) || null;
+}
+
+// ==================== DOGBOT RESULTS CATCHER ====================
+// Paste the VBHub DogBot export (Ledger > Bets > Dogs + Horses, Buzzer or Assistant). Every row is
+// matched to a bet already on the sheet (same day + race time + runner, then odds/stake) and the
+// sheet bet is settled Win/Place/Loss/Void with the export's P/L and its Win SP stored as BFEX SP
+// (the existing settle endpoint then works the EV out). Sheet bets missing from the export stay
+// open. Export rows with no sheet bet land in a "not on sheet" list with Add / Delete buttons.
+const DBC_TYPES = ['Dogs + Horses', 'Dogs + Horses (VA)'];
+let dbcType = null;
+let dbcUnmatched = [];          // export rows with no sheet bet
+let dbcSelected = new Set();
+let dbcAccounts = [];
+let dbcAccPick = {};            // row key -> chosen account id
+let dbcBusy = false;
+
+function dbcLsKey(kind) { return 'dbc:' + kind + ':' + dbcType; }
+function dbcLoadDismissed() { try { return new Set(JSON.parse(localStorage.getItem(dbcLsKey('dismissed')) || '[]')); } catch (e) { return new Set(); } }
+function dbcSaveDismissed(set) { try { localStorage.setItem(dbcLsKey('dismissed'), JSON.stringify([...set].slice(-5000))); } catch (e) {} }
+function dbcSaveUnmatched() { try { localStorage.setItem(dbcLsKey('unmatched'), JSON.stringify(dbcUnmatched)); } catch (e) {} }
+
+function updateDogbotCatcherVisibility(key) {
+  const wrap = document.getElementById('dogbot-catcher-wrap');
+  if (!wrap) return;
+  if (!DBC_TYPES.includes(key)) { wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+  if (dbcType !== key) {
+    dbcType = key;
+    dbcSelected = new Set();
+    dbcAccPick = {};
+    try { dbcUnmatched = JSON.parse(localStorage.getItem(dbcLsKey('unmatched')) || '[]'); } catch (e) { dbcUnmatched = []; }
+    dbcRenderShell();
+  }
+}
+
+function dbcRenderShell() {
+  const wrap = document.getElementById('dogbot-catcher-wrap');
+  const label = dbcType === 'Dogs + Horses (VA)' ? 'Assistant' : 'Buzzer';
+  wrap.innerHTML =
+    '<div class="card card-pad" style="margin-bottom:16px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="dbcToggle()">' +
+        '<div class="sec-title" style="margin:0;font-size:16px"><i class="ti ti-clipboard-check"></i> DogBot results catcher <span style="font-size:12px;color:var(--text3);font-weight:400">(' + label + ')</span></div>' +
+        '<i class="ti ti-chevron-down" id="dbc-chevron"></i>' +
+      '</div>' +
+      '<div id="dbc-body" style="display:none;margin-top:14px">' +
+        '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">Paste the whole VBHub export (header row included). Matching sheet bets are settled with the export result, P/L and Win SP; sheet bets not in the export stay open.</div>' +
+        '<textarea id="dbc-text" rows="6" placeholder="[Sport],[Match Time],[Event],[Market],..." style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11px;background:var(--surface2);border:.5px solid var(--border);border-radius:var(--radius);padding:8px;color:var(--text)"></textarea>' +
+        '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">' +
+          '<button class="sub-btn2" style="background:var(--brand);color:#fff;border-color:var(--brand)" onclick="dbcProcess()" id="dbc-go">Match &amp; settle</button>' +
+          '<button class="sub-btn2" onclick="document.getElementById(\'dbc-text\').value=\'\'">Clear</button>' +
+          '<span id="dbc-msg" style="font-size:12px;color:var(--text2)"></span>' +
+        '</div>' +
+        '<div id="dbc-summary" style="margin-top:12px"></div>' +
+      '</div>' +
+      '<div id="dbc-unmatched-btn" style="margin-top:10px"></div>' +
+    '</div>' +
+    '<div id="dbc-unmatched-panel" style="display:none"></div>';
+  dbcRenderUnmatchedBtn();
+}
+
+function dbcToggle() {
+  const b = document.getElementById('dbc-body');
+  const show = b.style.display === 'none';
+  b.style.display = show ? 'block' : 'none';
+  document.getElementById('dbc-chevron').className = show ? 'ti ti-chevron-up' : 'ti ti-chevron-down';
+}
+
+// ---------- parsing ----------
+function dbcSplitLine(line, delim) {
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+function dbcNum(s) { const n = parseFloat(String(s == null ? '' : s).trim()); return isFinite(n) ? n : null; }
+
+// "2026-11-30 20:59:13" read as UK wall-clock time -> real UTC ms.
+function dbcLondonToMs(str) {
+  const m = String(str || '').match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const naive = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  const offAt = (t) => {
+    try {
+      const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(t));
+      const g = k => +p.find(x => x.type === k).value;
+      return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - t;
+    } catch (e) { return 0; }
+  };
+  let t = naive - offAt(naive);
+  t = naive - offAt(t);
+  return t;
+}
+
+function dbcParse(text) {
+  const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return { rows: [], error: 'Nothing pasted.' };
+  const delim = lines[0].includes('],[') ? ',' : (lines[0].includes('\t') ? '\t' : ',');
+  const head = dbcSplitLine(lines[0], delim).map(h => h.replace(/[\[\]]/g, '').trim().toLowerCase());
+  const col = n => head.indexOf(n);
+  const need = ['event', 'selection', 'odds', 'total stake', 'p/l', 'status', 'bet time'];
+  const missing = need.filter(n => col(n) < 0);
+  if (missing.length) return { rows: [], error: 'Header row not recognised (missing: ' + missing.join(', ') + '). Paste the export including its first line.' };
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const c = dbcSplitLine(lines[i], delim);
+    if (c.length < head.length - 3) continue;
+    const g = n => { const ix = col(n); return ix < 0 ? '' : (c[ix] || '').trim(); };
+    const ev = g('event'), sel = g('selection');
+    const tm = ev.match(/(\d{1,2}):(\d{2})/);
+    const sm = sel.match(/^\s*(\d+)\s*\.?\s*(.*)$/);
+    const r = {
+      sport: g('sport'), event: ev, market: g('market'), selection: sel,
+      race: tm ? String(tm[1]).padStart(2, '0') + tm[2] : '',
+      course: ev.replace(/^\s*\d{1,2}:\d{2}\s*/, ''),
+      runner: sm ? parseInt(sm[1], 10) : null,
+      runnerName: (sm ? sm[2] : sel).toLowerCase().replace(/[^a-z0-9]/g, ''),
+      odds: dbcNum(g('odds')), lay: dbcNum(g('lay price')),
+      winSp: dbcNum(g('win sp')), placeSp: dbcNum(g('place sp')),
+      totalStake: dbcNum(g('total stake')), unitStake: dbcNum(g('unit stake')),
+      isEw: /EACH/i.test(g('bet type')), ewPlaces: g('ew places'), ewFraction: g('ew fraction'),
+      free: /^y/i.test(g('free bet')),
+      pl: dbcNum(g('p/l')), status: g('status').toLowerCase(),
+      bookmaker: g('bookmaker'), betTime: g('bet time'), matchTime: g('match time'),
+    };
+    r.betMs = dbcLondonToMs(r.betTime);
+    r.key = [r.betTime, r.race, r.selection, r.odds, r.totalStake].join('|');
+    r.result = r.status === 'win' ? 'won' : r.status === 'lose' ? 'lost' : r.status === 'placed' ? 'placed' : r.status === 'void' ? 'void' : null;
+    rows.push(r);
+  }
+  return { rows };
+}
+
+// ---------- matching ----------
+function dbcBetRace(f) { const m = String((f && f.Race) || '').match(/(\d{1,2}):?(\d{2})/); return m ? m[1].padStart(2, '0') + m[2] : ''; }
+function dbcBetRunner(f) {
+  const s = String((f && f['Horse/Trap']) || '').trim();
+  const m = s.match(/^(\d+)/);
+  return { num: m ? parseInt(m[1], 10) : null, name: s.toLowerCase().replace(/^\d+\s*\.?\s*/, '').replace(/[^a-z0-9]/g, '') };
+}
+function dbcRunnerOk(row, br) {
+  if (br.num != null && row.runner != null) return br.num === row.runner;
+  if (br.name && row.runnerName) return row.runnerName.includes(br.name) || br.name.includes(row.runnerName);
+  return false;
+}
+
+function dbcMatch(rows, bets) {
+  const pairs = new Map();             // row index -> bet
+  const used = new Set();
+  const loose = new Map();             // row index -> bet (odds & stake differ, not auto-matched)
+  const WINDOW = 36 * 3600 * 1000;
+  const cand = bets.map(b => ({ b, race: dbcBetRace(b.fields), run: dbcBetRunner(b.fields), ms: Date.parse(b.date) }));
+  const near = (x, y, t) => x != null && y != null && Math.abs(x - y) <= t;
+  const tiers = [
+    (r, f, b) => near(r.totalStake, b.total_stake, 0.015) && near(r.odds, f.Odds, 0.011),
+    (r, f, b) => near(r.totalStake, b.total_stake, 0.015),
+    (r, f, b) => near(r.odds, f.Odds, 0.011),
+  ];
+  tiers.forEach((ok, ti) => {
+    rows.forEach((r, ri) => {
+      if (pairs.has(ri) || !r.race) return;
+      let best = null, bd = Infinity;
+      for (const c of cand) {
+        if (used.has(c.b.id) || c.race !== r.race || !dbcRunnerOk(r, c.run)) continue;
+        const d = r.betMs != null && isFinite(c.ms) ? Math.abs(c.ms - r.betMs) : 0;
+        if (r.betMs != null && isFinite(c.ms) && d > WINDOW) continue;
+        if (!ok(r, c.b.fields || {}, c.b)) continue;
+        if (d < bd) { bd = d; best = c; }
+      }
+      if (best) { pairs.set(ri, best.b); used.add(best.b.id); }
+    });
+  });
+  // Possible-but-not-matched hint: same race + runner within the window, odds & stake both differ.
+  rows.forEach((r, ri) => {
+    if (pairs.has(ri) || !r.race) return;
+    const c = cand.find(c => !used.has(c.b.id) && c.race === r.race && dbcRunnerOk(r, c.run) && (r.betMs == null || !isFinite(c.ms) || Math.abs(c.ms - r.betMs) <= WINDOW));
+    if (c) loose.set(ri, c.b);
+  });
+  return { pairs, loose };
+}
+
+// ---------- process ----------
+async function dbcProcess() {
+  if (dbcBusy) return;
+  const msg = document.getElementById('dbc-msg'), sum = document.getElementById('dbc-summary');
+  const parsed = dbcParse(document.getElementById('dbc-text').value);
+  if (parsed.error) { msg.innerHTML = '<span style="color:var(--red)">' + escapeHtml(parsed.error) + '</span>'; return; }
+  if (!parsed.rows.length) { msg.innerHTML = '<span style="color:var(--red)">No bet rows found.</span>'; return; }
+  dbcBusy = true;
+  document.getElementById('dbc-go').disabled = true;
+  try {
+    msg.textContent = 'Loading sheet bets…';
+    const [betsRes, accRes] = await Promise.all([
+      ledgerApi('bets?type=' + encodeURIComponent(dbcType) + '&limit=5000'),
+      ledgerApi('accounts?excludeClosed=1'),
+    ]);
+    if (!betsRes || !betsRes.ok) throw new Error((betsRes && betsRes.error) || 'Could not load sheet bets');
+    if (accRes && accRes.ok) dbcAccounts = accRes.accounts || [];
+    const bets = betsRes.bets || [];
+    const rows = parsed.rows;
+    const { pairs, loose } = dbcMatch(rows, bets);
+    const dismissed = dbcLoadDismissed();
+
+    const toSettle = [], fillSp = [], differs = [];
+    let alreadyOk = 0, stillOpen = 0;
+    pairs.forEach((b, ri) => {
+      const r = rows[ri], f = b.fields || {};
+      if (!r.result) { stillOpen++; return; }
+      if (r.pl == null) return;
+      const spVal = r.winSp != null && r.winSp > 0 ? r.winSp : null;
+      if (b.result === 'open') { toSettle.push({ r, b, sp: spVal }); return; }
+      const same = b.result === r.result && Math.abs((b.pl || 0) - r.pl) < 0.02;
+      if (same) {
+        alreadyOk++;
+        if (spVal && !(typeof f['BFEX SP'] === 'number' && f['BFEX SP'] > 0)) fillSp.push({ r, b, sp: spVal });
+      } else differs.push({ r, b });
+    });
+
+    const total = toSettle.length + fillSp.length;
+    let done = 0, failed = [];
+    const doOne = async (x) => {
+      try {
+        const extra = {};
+        if (x.sp) extra['BFEX SP'] = x.sp;
+        const d = await ledgerApi('bets/' + x.b.id + '/settle', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ result: x.r.result, pl: x.r.pl, extraFields: extra }) });
+        if (!d.ok) failed.push(x.r.selection + ': ' + (d.error || 'failed'));
+      } catch (e) { failed.push(x.r.selection + ': network error'); }
+      done++; msg.textContent = 'Settling ' + done + '/' + total + '…';
+    };
+    const queue = [...toSettle, ...fillSp];
+    for (let i = 0; i < queue.length; i += 5) await Promise.all(queue.slice(i, i + 5).map(doOne));
+
+    // Export rows with no sheet bet
+    const noPl = [];
+    dbcUnmatched = [];
+    rows.forEach((r, ri) => {
+      if (pairs.has(ri)) return;
+      if (dismissed.has(r.key)) return;
+      if (r.totalStake == null || r.odds == null || !r.race) { noPl.push(r); return; }
+      const lb = loose.get(ri);
+      dbcUnmatched.push({ ...r, hint: lb ? ('sheet bet #' + lb.id + ' has £' + (+lb.total_stake).toFixed(2) + ' @ ' + (lb.fields && lb.fields.Odds)) : '' });
+    });
+    dbcSelected = new Set();
+    dbcSaveUnmatched();
+
+    const sheetOnly = bets.filter(b => b.result === 'open' && !new Set([...pairs.values()].map(x => x.id)).has(b.id)).length;
+    sum.innerHTML =
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">' +
+      [
+        ['Settled now', Math.max(0, toSettle.length - failed.length), 'var(--green)'],
+        ['SP filled on settled bets', fillSp.length, 'var(--text)'],
+        ['Already settled & agree', alreadyOk, 'var(--text2)'],
+        ['Settled but differ (untouched)', differs.length, differs.length ? 'var(--amber)' : 'var(--text2)'],
+        ['In export, still open', stillOpen, 'var(--text2)'],
+        ['Open on sheet, not in export', sheetOnly, 'var(--text2)'],
+        ['Not on sheet', dbcUnmatched.length, dbcUnmatched.length ? 'var(--amber)' : 'var(--text2)'],
+      ].map(x => '<div style="background:var(--surface2);border:.5px solid var(--border);border-radius:var(--radius);padding:10px 12px"><div style="font-size:11px;color:var(--text3)">' + x[0] + '</div><div style="font-size:20px;font-weight:600;color:' + x[2] + '">' + x[1] + '</div></div>').join('') +
+      '</div>' +
+      (failed.length ? '<div style="margin-top:8px;font-size:12px;color:var(--red)">' + failed.length + ' failed: ' + escapeHtml(failed.slice(0, 5).join(' · ')) + '</div>' : '') +
+      (differs.length ? '<div style="margin-top:8px;font-size:12px;color:var(--amber)">Differ (result/P&amp;L on sheet ≠ export, left alone): ' + escapeHtml(differs.slice(0, 8).map(x => x.r.selection + ' ' + x.r.race + ' (sheet ' + x.b.result + ' £' + (+x.b.pl).toFixed(2) + ' / export ' + x.r.result + ' £' + x.r.pl.toFixed(2) + ')').join(' · ')) + (differs.length > 8 ? ' …' : '') + '</div>' : '') +
+      (noPl.length ? '<div style="margin-top:6px;font-size:12px;color:var(--text3)">' + noPl.length + ' export row(s) skipped (no stake/odds).</div>' : '');
+    msg.textContent = 'Done.';
+    dbcRenderUnmatchedBtn();
+    if (document.getElementById('dbc-unmatched-panel').style.display !== 'none') dbcRenderPanel();
+    if (btDetailType) loadBetTrackingDetail();
+  } catch (e) {
+    msg.innerHTML = '<span style="color:var(--red)">' + escapeHtml(e.message || String(e)) + '</span>';
+  }
+  dbcBusy = false;
+  const go = document.getElementById('dbc-go'); if (go) go.disabled = false;
+}
+
+// ---------- unmatched list ----------
+function dbcRenderUnmatchedBtn() {
+  const el = document.getElementById('dbc-unmatched-btn'); if (!el) return;
+  if (!dbcUnmatched.length) { el.innerHTML = ''; document.getElementById('dbc-unmatched-panel').style.display = 'none'; return; }
+  el.innerHTML = '<button class="sub-btn2" style="border-color:var(--amber);color:var(--amber)" onclick="dbcOpenPanel()"><i class="ti ti-alert-triangle"></i> ' + dbcUnmatched.length + ' export bet' + (dbcUnmatched.length === 1 ? '' : 's') + ' not on the sheet — review</button>';
+}
+async function dbcOpenPanel() {
+  const p = document.getElementById('dbc-unmatched-panel');
+  if (p.style.display !== 'none') { p.style.display = 'none'; return; }
+  p.style.display = 'block';
+  if (!dbcAccounts.length) {
+    try { const a = await ledgerApi('accounts?excludeClosed=1'); if (a && a.ok) dbcAccounts = a.accounts || []; } catch (e) {}
+  }
+  dbcRenderPanel();
+}
+
+function dbcBookieTokens(s) { return String(s || '').split('/').map(x => x.trim().toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean); }
+function dbcDefaultAccount(r) {
+  const act = dbcAccounts.filter(a => a.status === 'good');
+  const pool = act.length ? act : dbcAccounts;
+  const order = ['paddypower', 'betfred', 'betway', 'pricedup', 'betvictor', 'williamhill', '888sport'];
+  const toks = dbcBookieTokens(r.bookmaker);
+  const norm = a => String(a.bookie || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const pick = [...toks].sort((x, y) => (order.indexOf(x) < 0 ? 99 : order.indexOf(x)) - (order.indexOf(y) < 0 ? 99 : order.indexOf(y)));
+  for (const t of pick) {
+    const m = pool.filter(a => norm(a) === t || (t.length >= 4 && norm(a).startsWith(t)));
+    if (m.length) return m.sort((a, b) => String(b.last_activity || '').localeCompare(String(a.last_activity || '')))[0].id;
+  }
+  return null;
+}
+function dbcAccOptions(sel) {
+  const list = [...dbcAccounts].sort((a, b) => String(a.bookie).localeCompare(String(b.bookie)) || String(a.profile).localeCompare(String(b.profile)));
+  return '<option value="">— account —</option>' + list.map(a =>
+    '<option value="' + a.id + '"' + (a.id === sel ? ' selected' : '') + '>' + escapeHtml(a.bookie + ' · ' + a.profile + (a.account_id ? ' · ' + a.account_id : '') + (a.status !== 'good' ? ' (' + a.status + ')' : '')) + '</option>').join('');
+}
+
+function dbcRenderPanel() {
+  const p = document.getElementById('dbc-unmatched-panel'); if (!p) return;
+  const rows = dbcUnmatched;
+  rows.forEach(r => { if (dbcAccPick[r.key] === undefined) dbcAccPick[r.key] = dbcDefaultAccount(r); });
+  const nSel = rows.filter(r => dbcSelected.has(r.key)).length;
+  const bs = 'padding:5px 12px;font-size:12px';
+  p.innerHTML =
+    '<div class="card" style="margin-bottom:16px"><div style="padding:12px 16px;border-bottom:.5px solid var(--border);display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<span style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:.1em;font-weight:500;margin-right:auto">Export bets not on the sheet (' + rows.length + ')</span>' +
+      '<button class="sub-btn2" style="' + bs + ';background:var(--green);color:#fff;border-color:var(--green)" onclick="dbcAddMany(false)">Add all</button>' +
+      '<button class="sub-btn2" style="' + bs + '" onclick="dbcAddMany(true)"' + (nSel ? '' : ' disabled') + '>Add selected (' + nSel + ')</button>' +
+      '<button class="sub-btn2" style="' + bs + ';color:var(--red)" onclick="dbcDeleteMany(true)"' + (nSel ? '' : ' disabled') + '>Delete selected (' + nSel + ')</button>' +
+      '<button class="sub-btn2" style="' + bs + ';color:var(--red)" onclick="dbcDeleteMany(false)">Delete all</button>' +
+      '<button class="sub-btn2" style="' + bs + '" onclick="dbcOpenPanel()">Close</button>' +
+    '</div><div id="dbc-panel-msg" style="padding:0 16px;font-size:12px"></div>' +
+    '<div style="overflow-x:auto;max-height:560px;overflow-y:auto"><table class="dt" style="min-width:980px"><thead style="position:sticky;top:0;z-index:2;background:var(--surface)"><tr>' +
+      '<th style="width:30px"><input type="checkbox" onchange="dbcSelAll(this.checked)"' + (rows.length && nSel === rows.length ? ' checked' : '') + '></th>' +
+      '<th>Bet time</th><th>Race</th><th>Selection</th><th>Account</th><th class="r">Odds</th><th class="r">Stake</th><th>EW</th><th>Result</th><th class="r">P/L</th><th class="r">SP</th><th></th></tr></thead><tbody>' +
+      rows.map(r => {
+        const k = escapeHtml(r.key).replace(/'/g, '&#39;');
+        const col = r.result === 'won' ? 'var(--green)' : r.result === 'lost' ? 'var(--red)' : 'var(--text2)';
+        return '<tr id="dbc-row-' + dbcHash(r.key) + '">' +
+          '<td><input type="checkbox"' + (dbcSelected.has(r.key) ? ' checked' : '') + ' onchange="dbcSel(\'' + k + '\',this.checked)"></td>' +
+          '<td style="white-space:nowrap">' + escapeHtml(r.betTime) + '</td>' +
+          '<td style="white-space:nowrap">' + escapeHtml(r.event) + '<div style="font-size:11px;color:var(--text3)">' + escapeHtml(r.market) + '</div></td>' +
+          '<td>' + escapeHtml(r.selection) + (r.hint ? '<div style="font-size:11px;color:var(--amber)">possible: ' + escapeHtml(r.hint) + '</div>' : '') + '<div style="font-size:11px;color:var(--text3)">' + escapeHtml(r.bookmaker) + '</div></td>' +
+          '<td><select style="max-width:210px;background:var(--surface2);color:var(--text);border:.5px solid var(--border);border-radius:6px;padding:4px;font-size:12px" onchange="dbcAccPick[\'' + k + '\']=this.value?parseInt(this.value,10):null">' + dbcAccOptions(dbcAccPick[r.key]) + '</select></td>' +
+          '<td class="r">' + r.odds + '</td><td class="r">£' + (+r.totalStake).toFixed(2) + '</td>' +
+          '<td>' + (r.isEw ? escapeHtml(r.ewFraction) : '') + '</td>' +
+          '<td style="color:' + col + '">' + (r.result ? r.result : '<span style="color:var(--text3)">open</span>') + (r.free ? ' (free)' : '') + '</td>' +
+          '<td class="r" style="color:' + col + '">' + (r.result && r.pl != null ? '£' + r.pl.toFixed(2) : '') + '</td>' +
+          '<td class="r">' + (r.winSp != null ? r.winSp : '') + '</td>' +
+          '<td style="white-space:nowrap"><button class="sub-btn2" style="padding:4px 10px;font-size:12px;background:var(--green);color:#fff;border-color:var(--green)" onclick="dbcAddOne(\'' + k + '\')">Add bet</button> ' +
+          '<button class="sub-btn2" style="padding:4px 10px;font-size:12px;color:var(--red)" onclick="dbcDeleteMany(false,\'' + k + '\')">Delete</button></td></tr>';
+      }).join('') +
+    '</tbody></table></div></div>';
+}
+function dbcHash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h >>> 0); }
+function dbcSel(key, on) { if (on) dbcSelected.add(key); else dbcSelected.delete(key); dbcRenderPanel(); }
+function dbcSelAll(on) { dbcSelected = on ? new Set(dbcUnmatched.map(r => r.key)) : new Set(); dbcRenderPanel(); }
+
+// "Delete" only removes the line from this list (and remembers it so a re-paste of the full export
+// doesn't bring it back). It never touches the sheet.
+function dbcDeleteMany(selectedOnly, oneKey) {
+  const keys = oneKey ? [oneKey] : (selectedOnly ? [...dbcSelected] : dbcUnmatched.map(r => r.key));
+  if (!keys.length) return;
+  if (!oneKey && !confirm('Remove ' + keys.length + ' line(s) from the not-on-sheet list? (The sheet itself is not touched.)')) return;
+  const d = dbcLoadDismissed(); keys.forEach(k => d.add(k)); dbcSaveDismissed(d);
+  const ks = new Set(keys);
+  dbcUnmatched = dbcUnmatched.filter(r => !ks.has(r.key));
+  keys.forEach(k => dbcSelected.delete(k));
+  dbcSaveUnmatched(); dbcRenderUnmatchedBtn(); dbcRenderPanel();
+}
+
+async function dbcCreate(r) {
+  const accId = dbcAccPick[r.key];
+  const acc = dbcAccounts.find(a => a.id === accId);
+  if (!acc) throw new Error('pick an account');
+  const fields = { Bookie: acc.bookie, Race: r.race, 'Horse/Trap': r.runner != null ? String(r.runner) : r.selection, 'Each-Way': r.isEw ? 'Y' : '' };
+  if (r.isEw && r.ewFraction) fields.Terms = r.ewFraction;
+  fields.Odds = r.odds; fields.Stake = r.totalStake;
+  if (r.free) fields['Bet Type'] = 'Free Bet';
+  const date = r.betMs != null ? new Date(r.betMs).toISOString() : new Date().toISOString();
+  const d = await ledgerApi('bets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bet_type: dbcType, date, fields, legs: [{ account_id: acc.id, stake: r.totalStake }] }) });
+  if (!d.ok) throw new Error(d.error || 'add failed');
+  if (r.result && r.pl != null) {
+    const extra = {}; if (r.winSp && r.winSp > 0) extra['BFEX SP'] = r.winSp;
+    const s = await ledgerApi('bets/' + d.bet.id + '/settle', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ result: r.result, pl: r.pl, extraFields: extra }) });
+    if (!s.ok) throw new Error('added, but settle failed: ' + (s.error || ''));
+  }
+}
+async function dbcAddRows(rows) {
+  const msg = document.getElementById('dbc-panel-msg');
+  const ok = new Set(), bad = [];
+  let n = 0;
+  for (const r of rows) {
+    try { await dbcCreate(r); ok.add(r.key); } catch (e) { bad.push(r.selection + ': ' + (e.message || e)); }
+    n++; if (msg) msg.innerHTML = '<span style="color:var(--text2)">Adding ' + n + '/' + rows.length + '…</span>';
+  }
+  dbcUnmatched = dbcUnmatched.filter(r => !ok.has(r.key));
+  ok.forEach(k => dbcSelected.delete(k));
+  dbcSaveUnmatched(); dbcRenderUnmatchedBtn(); dbcRenderPanel();
+  const m2 = document.getElementById('dbc-panel-msg');
+  if (m2) m2.innerHTML = '<span style="color:' + (bad.length ? 'var(--red)' : 'var(--green)') + '">Added ' + ok.size + (bad.length ? ', ' + bad.length + ' failed: ' + escapeHtml(bad.slice(0, 4).join(' · ')) : '.') + '</span>';
+  if (btDetailType) loadBetTrackingDetail();
+}
+async function dbcAddOne(key) { const r = dbcUnmatched.find(x => x.key === key); if (r) await dbcAddRows([r]); }
+async function dbcAddMany(selectedOnly) {
+  const rows = selectedOnly ? dbcUnmatched.filter(r => dbcSelected.has(r.key)) : dbcUnmatched.slice();
+  if (!rows.length) return;
+  const noAcc = rows.filter(r => !dbcAccPick[r.key]);
+  if (noAcc.length) { document.getElementById('dbc-panel-msg').innerHTML = '<span style="color:var(--red)">' + noAcc.length + ' line(s) have no account picked.</span>'; return; }
+  if (!confirm('Add ' + rows.length + ' bet(s) to the ' + dbcType + ' sheet (settled where the export has a result)?')) return;
+  await dbcAddRows(rows);
 }
 
 // Rendered inline on the Ledger > Bets page (into #bets-viper-wrap) when Bet type is
