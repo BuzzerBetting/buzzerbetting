@@ -13588,7 +13588,10 @@ function dbcParse(text) {
       free: /^y/i.test(g('free bet')),
       pl: dbcNum(g('p/l')), status: g('status').toLowerCase(),
       bookmaker: g('bookmaker'), betTime: g('bet time'), matchTime: g('match time'),
+      notes: (() => { const ix = head.findIndex(h => h.includes('note')); return ix < 0 ? '' : (c[ix] || '').trim(); })(),
     };
+    const cm = r.notes.match(/([CD]d{2,5})/i);
+    r.accCode = cm ? cm[1].toUpperCase() : '';
     r.betMs = dbcLondonToMs(r.betTime);
     r.key = [r.betTime, r.race, r.selection, r.odds, r.totalStake].join('|');
     r.result = r.status === 'win' ? 'won' : r.status === 'lose' ? 'lost' : r.status === 'placed' ? 'placed' : r.status === 'void' ? 'void' : null;
@@ -13754,6 +13757,12 @@ async function dbcOpenPanel() {
 
 function dbcBookieTokens(s) { return String(s || '').split('/').map(x => x.trim().toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean); }
 function dbcDefaultAccount(r) {
+  if (r.accCode) {
+    const norm0 = a => String(a.bookie || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const byCode = dbcAccounts.filter(a => String(a.account_id || '').trim().toUpperCase() === r.accCode);
+    if (byCode.length === 1) return byCode[0].id;
+    if (byCode.length > 1) { const toks0 = dbcBookieTokens(r.bookmaker); const m0 = byCode.find(a => toks0.some(t => norm0(a) === t || (t.length >= 4 && norm0(a).startsWith(t)))); if (m0) return m0.id; }
+  }
   const act = dbcAccounts.filter(a => a.status === 'good');
   const pool = act.length ? act : dbcAccounts;
   const order = ['paddypower', 'betfred', 'betway', 'pricedup', 'betvictor', 'williamhill', '888sport'];
