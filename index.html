@@ -13615,6 +13615,7 @@ function dbcRunnerOk(row, br) {
 
 function dbcMatch(rows, bets) {
   const pairs = new Map();             // row index -> bet
+  const merged = new Map(), absorbed = new Set();
   const used = new Set();
   const loose = new Map();             // row index -> bet (odds & stake differ, not auto-matched)
   const WINDOW = 36 * 3600 * 1000;
@@ -13625,9 +13626,9 @@ function dbcMatch(rows, bets) {
     (r, f, b) => near(r.totalStake, b.total_stake, 0.015),
     (r, f, b) => near(r.odds, f.Odds, 0.011),
   ];
-  tiers.forEach((ok, ti) => {
+  const runTier = (ok) => {
     rows.forEach((r, ri) => {
-      if (pairs.has(ri) || !r.race) return;
+      if (pairs.has(ri) || absorbed.has(ri) || !r.race) return;
       let best = null, bd = Infinity;
       for (const c of cand) {
         if (used.has(c.b.id) || c.race !== r.race || !dbcRunnerOk(r, c.run)) continue;
@@ -13638,14 +13639,51 @@ function dbcMatch(rows, bets) {
       }
       if (best) { pairs.set(ri, best.b); used.add(best.b.id); }
     });
+  };
+  runTier(tiers[0]); runTier(tiers[1]);
+  // Split bets: DogBot logs one bet per click, but the sheet often holds them as ONE bet (e.g. £100 + £50
+  // recorded as £150). Group still-unmatched rows by race + runner and look for a sheet bet whose stake is
+  // the sum of a subset; the merged row carries summed stake/P&L, the shared SP and stake-weighted
+  // (profit-blended) odds.
+  const groups = new Map();
+  rows.forEach((r, ri) => { if (!pairs.has(ri) && r.race && r.totalStake != null && r.odds != null) { const k = r.race + '|' + (r.runner != null ? r.runner : r.runnerName); (groups.get(k) || groups.set(k, []).get(k)).push(ri); } });
+  groups.forEach(idxs => {
+    if (idxs.length < 2 || idxs.length > 10) return;
+    for (const c of cand) {
+      if (used.has(c.b.id)) continue;
+      const first = rows[idxs[0]];
+      if (c.race !== first.race || !dbcRunnerOk(first, c.run)) continue;
+      const avail = idxs.filter(i => !absorbed.has(i) && !pairs.has(i));
+      if (avail.length < 2) break;
+      let found = null;
+      for (let mask = (1 << avail.length) - 1; mask > 0 && !found; mask--) {
+        const sel = avail.filter((_, j) => mask & (1 << j));
+        if (sel.length < 2) continue;
+        const sum = sel.reduce((s, i) => s + rows[i].totalStake, 0);
+        if (Math.abs(sum - c.b.total_stake) > 0.02) continue;
+        const rs = sel.map(i => rows[i]);
+        if (new Set(rs.map(x => x.result)).size > 1) continue;
+        if (rs.some(x => x.betMs != null && isFinite(c.ms) && Math.abs(x.betMs - c.ms) > WINDOW)) continue;
+        found = sel;
+      }
+      if (!found) continue;
+      const rs = found.map(i => rows[i]);
+      const stake = rs.reduce((s, x) => s + x.totalStake, 0);
+      const blended = 1 + rs.reduce((s, x) => s + x.totalStake * (x.odds - 1), 0) / stake;
+      const rep = { ...rs[0], totalStake: stake, odds: +blended.toFixed(4), pl: rs.every(x => x.pl != null) ? +rs.reduce((s, x) => s + x.pl, 0).toFixed(2) : null,
+        winSp: (rs.find(x => x.winSp) || {}).winSp || null, mergedCount: rs.length };
+      merged.set(found[0], rep); pairs.set(found[0], c.b); used.add(c.b.id);
+      found.slice(1).forEach(i => absorbed.add(i));
+    }
   });
+  runTier(tiers[2]); // odds-only, weakest - after the split-bet merge so it can't grab half a split
   // Possible-but-not-matched hint: same race + runner within the window, odds & stake both differ.
   rows.forEach((r, ri) => {
-    if (pairs.has(ri) || !r.race) return;
+    if (pairs.has(ri) || absorbed.has(ri) || !r.race) return;
     const c = cand.find(c => !used.has(c.b.id) && c.race === r.race && dbcRunnerOk(r, c.run) && (r.betMs == null || !isFinite(c.ms) || Math.abs(c.ms - r.betMs) <= WINDOW));
     if (c) loose.set(ri, c.b);
   });
-  return { pairs, loose };
+  return { pairs, loose, merged, absorbed };
 }
 
 // ---------- process ----------
@@ -13667,13 +13705,13 @@ async function dbcProcess() {
     if (accRes && accRes.ok) dbcAccounts = accRes.accounts || [];
     const bets = betsRes.bets || [];
     const rows = parsed.rows;
-    const { pairs, loose } = dbcMatch(rows, bets);
+    const { pairs, loose, merged, absorbed } = dbcMatch(rows, bets);
     const dismissed = dbcLoadDismissed();
 
     const toSettle = [], fillSp = [], differs = [];
     let alreadyOk = 0, stillOpen = 0;
     pairs.forEach((b, ri) => {
-      const r = rows[ri], f = b.fields || {};
+      const r = merged.get(ri) || rows[ri], f = b.fields || {};
       if (!r.result) { stillOpen++; return; }
       if (r.pl == null) return;
       const spVal = r.winSp != null && r.winSp > 0 ? r.winSp : null;
@@ -13703,7 +13741,7 @@ async function dbcProcess() {
     const noPl = [];
     dbcUnmatched = [];
     rows.forEach((r, ri) => {
-      if (pairs.has(ri)) return;
+      if (pairs.has(ri) || absorbed.has(ri)) return;
       if (dismissed.has(r.key)) return;
       if (r.totalStake == null || r.odds == null || !r.race) { noPl.push(r); return; }
       const lb = loose.get(ri);
