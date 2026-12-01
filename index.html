@@ -2724,7 +2724,6 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into Trixies, Yankees and Lucky 15s at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
   <div class="card card-pad" style="margin-bottom:12px">
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 10px;align-items:start">
-      <div><label class="lbl">Place for</label><select id="sm-user"><option value="assistant">Assistant</option><option value="buzzer">Buzzer</option></select></div>
       <div><label class="lbl">Multi type</label><select id="sm-type" onchange="smUpdateStake()"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
       <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1" oninput="smUpdateStake()"></div>
       <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:5px;font-size:12px;white-space:nowrap"></div></div>
@@ -18818,7 +18817,7 @@ function smCopy(i, btn) {
 // for the user, as everywhere else.
 async function smLog(i) {
   const m = SM_BUILT[i]; if (!m) return;
-  const user = document.getElementById('sm-user').value;
+  const user = CURRENT_USER_ROLE === 'staff' ? 'assistant' : 'buzzer'; // whoever is logged in: staff = Assistant, otherwise Buzzer
   const key = user === 'assistant' ? 'SharpBetting' : 'SharpBetting Buzzer';
   if (typeof CUSTOM_SHEETS_LOADED !== 'undefined' && !CUSTOM_SHEETS_LOADED) await loadCustomSheets();
   showSec('bets-combined');
