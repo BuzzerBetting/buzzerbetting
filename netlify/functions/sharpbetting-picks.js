@@ -13,7 +13,7 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
 
   try {
-    const res = await fetch(`http://${DO_HOST}:${DO_PORT}/api/celeb-bfex-ev`, { method: 'GET' });
+    const res = await fetch(`http://${DO_HOST}:${DO_PORT}/api/sharpbetting-picks`, { method: 'GET' });
     if (!res.ok) throw new Error(`DO server returned HTTP ${res.status}`);
     const d = await res.json();
     return { statusCode: 200, headers: CORS, body: JSON.stringify(d) };
