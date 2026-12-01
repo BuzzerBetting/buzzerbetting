@@ -411,11 +411,6 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <div><div class="cat-title">Ledger</div><div class="cat-desc">Account tracking, live balances and bet entry</div></div>
       <i class="ti ti-arrow-right cat-arr"></i>
     </div>
-    <div class="cat" id="home-card-sharpmulti" style="--accent:var(--purple)" onclick="showSec('sharpmulti')">
-      <div class="cat-ico" style="background:var(--purple-bg);color:var(--purple)"><i class="ti ti-stack-2"></i></div>
-      <div><div class="cat-title">SharpBetting Multis</div><div class="cat-desc">Build Trixies, Yankees and Lucky 15s from SharpBetting's football picks</div></div>
-      <i class="ti ti-arrow-right cat-arr"></i>
-    </div>
     <div class="cat bank-user-only" data-show="flex" id="home-card-payments" style="--accent:var(--green);display:none" onclick="showSec('payments')">
       <div class="cat-ico" style="background:var(--green-bg);color:var(--green)"><i class="ti ti-receipt-2"></i></div>
       <div><div class="cat-title">Payments</div><div class="cat-desc">Log money in and out of your banks and credit cards — quick entry by category</div></div>
@@ -1450,40 +1445,6 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div id="pay-accounts" style="margin-bottom:14px">Loading…</div>
   <div id="pay-form" style="margin-bottom:16px"></div>
   <div class="card card-pad"><div class="lbl" style="margin-bottom:8px">Recent</div><div id="pay-recent">Loading…</div></div>
-</div>
-
-<div id="view-sharpmulti" class="sec">
-  <button class="back" onclick="goHome()"><i class="ti ti-arrow-left"></i> Menu</button>
-  <div class="sec-title">SharpBetting Multis</div>
-  <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into Trixies, Yankees and Lucky 15s at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
-  <div class="card card-pad" style="margin-bottom:12px">
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end">
-      <div><label class="lbl">Place for</label><select id="sm-user"><option value="assistant">Assistant</option><option value="buzzer">Buzzer</option></select></div>
-      <div><label class="lbl">Multi type</label><select id="sm-type"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
-      <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1"></div>
-      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line"></div>
-      <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
-      <div><label class="lbl">Day</label><select id="sm-day" onchange="smRefreshPool()"><option>All</option><option>Today</option><option>Tomorrow</option></select></div>
-      <div><label class="lbl">Min leg odds</label><input type="number" id="sm-min-odds" value="1.25" step="0.05" oninput="smRefreshPool()"></div>
-      <div><label class="lbl">Max leg odds</label><input type="number" id="sm-max-odds" step="0.05" placeholder="none" oninput="smRefreshPool()"></div>
-      <div><label class="lbl">Max legs shared</label><input type="number" id="sm-max-shared" value="1" min="0" step="1"></div>
-    </div>
-    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12.5px;color:var(--text2)">
-      <span class="lbl" style="margin:0">Markets</span>
-      <label><input type="checkbox" class="sm-mkt" value="Match Result" checked onchange="smRefreshPool()"> Match result</label>
-      <label><input type="checkbox" class="sm-mkt" value="BTTS" checked onchange="smRefreshPool()"> BTTS</label>
-      <label><input type="checkbox" class="sm-mkt" value="Goals 1.5" checked onchange="smRefreshPool()"> Goals 1.5</label>
-      <label><input type="checkbox" class="sm-mkt" value="Goals 2.5" checked onchange="smRefreshPool()"> Goals 2.5</label>
-      <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
-    </div>
-    <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
-      <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
-      <span id="sm-status" style="font-size:12px;color:var(--text3)"></span>
-    </div>
-    <div id="sm-msg" style="font-size:12.5px;margin-top:8px"></div>
-    <div id="sm-summary" style="font-size:12px;color:var(--text2);margin-top:4px"></div>
-  </div>
-  <div id="sm-results"></div>
 </div>
 
 <div id="view-ledger-money" class="sec">
@@ -2758,6 +2719,39 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     <div class="note"><i class="ti ti-info-circle"></i> A bookmaker GROUP's own price that's at least 50% above the next-best group in the same market's ladder, with 5+ independent bookie groups quoting it (same-platform books like Star Sports/PricedUp/AKBets count as one) — a raw ladder disagreement, not a fair-odds judgement. Also listed (blue "vs BB" badge): any price 15%+ above the BookieBashing fair, whatever the gap to the next-best group. The two tickboxes on the left filter by which rule a row came in on. A <i class="ti ti-clock-exclamation" style="color:var(--amber)"></i> icon means that specific price hasn't moved in a while (could just mean nothing's changed, or could mean it's not really live) — worth a manual check before backing it either way.</div>
   </div>
 
+  <!-- SharpBetting Multis (2026-12-01): Trixie/Yankee/Lucky 15 builder over SharpBetting's football picks -->
+  <div id="ba-panel-sharpmulti" class="ba-panel" style="display:none">
+  <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into Trixies, Yankees and Lucky 15s at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
+  <div class="card card-pad" style="margin-bottom:12px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end">
+      <div><label class="lbl">Place for</label><select id="sm-user"><option value="assistant">Assistant</option><option value="buzzer">Buzzer</option></select></div>
+      <div><label class="lbl">Multi type</label><select id="sm-type"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
+      <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1"></div>
+      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line"></div>
+      <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
+      <div><label class="lbl">Day</label><select id="sm-day" onchange="smRefreshPool()"><option>All</option><option>Today</option><option>Tomorrow</option></select></div>
+      <div><label class="lbl">Min leg odds</label><input type="number" id="sm-min-odds" value="1.25" step="0.05" oninput="smRefreshPool()"></div>
+      <div><label class="lbl">Max leg odds</label><input type="number" id="sm-max-odds" step="0.05" placeholder="none" oninput="smRefreshPool()"></div>
+      <div><label class="lbl">Max legs shared</label><input type="number" id="sm-max-shared" value="1" min="0" step="1"></div>
+    </div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12.5px;color:var(--text2)">
+      <span class="lbl" style="margin:0">Markets</span>
+      <label><input type="checkbox" class="sm-mkt" value="Match Result" checked onchange="smRefreshPool()"> Match result</label>
+      <label><input type="checkbox" class="sm-mkt" value="BTTS" checked onchange="smRefreshPool()"> BTTS</label>
+      <label><input type="checkbox" class="sm-mkt" value="Goals 1.5" checked onchange="smRefreshPool()"> Goals 1.5</label>
+      <label><input type="checkbox" class="sm-mkt" value="Goals 2.5" checked onchange="smRefreshPool()"> Goals 2.5</label>
+      <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
+      <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
+      <span id="sm-status" style="font-size:12px;color:var(--text3)"></span>
+    </div>
+    <div id="sm-msg" style="font-size:12.5px;margin-top:8px"></div>
+    <div id="sm-summary" style="font-size:12px;color:var(--text2);margin-top:4px"></div>
+  </div>
+  <div id="sm-results"></div>
+</div>
+
   <!-- Grosvenor (2026-09-30): Grosvenor's own player prices (Kambi API, grosvenor_props.py) that
        beat every Oddschecker book for the same player/market — for building bet builders off the
        best prices. Fed by oc_scraper_service.py (grosvenor_best.json), pre-lineup included. -->
@@ -3436,7 +3430,7 @@ function showSec(name){
   // any legacy showSec() call for them redirects there rather than to a standalone .sec.
   if(name==='oddschecker'||name==='calculated'||name==='ddhh'){openBetAlerts({oddschecker:'oc-ev',calculated:'calc-ev',ddhh:'ddhh'}[name]);return;}
   stopBetAlerts();
-  document.getElementById('view-home').style.display='none';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');document.getElementById('view-'+name).style.display='block';window.scrollTo({top:0,behavior:'smooth'});if(name==='profit'){setTimeout(buildChart,60);loadLiveProfit();}if(name==='tracker')initConnections();if(name==='matches')initMatches();if(name==='freeze')initFreeze();if(name==='bbbettracker')initBbTracker();if(name==='today')initToday();if(name==='bets-combined')initBetsPage();if(name==='monthly')initMonthly();if(name==='monthlyprofit')initMonthlyProfit();if(name==='assistantmonthly')initAssistantMonthly();if(name==='todo')initTodo();if(name==='payments')initPaymentsPage();if(name==='sharpmulti')initSharpMulti();stopOddscheckerEVRefresh();}
+  document.getElementById('view-home').style.display='none';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');document.getElementById('view-'+name).style.display='block';window.scrollTo({top:0,behavior:'smooth'});if(name==='profit'){setTimeout(buildChart,60);loadLiveProfit();}if(name==='tracker')initConnections();if(name==='matches')initMatches();if(name==='freeze')initFreeze();if(name==='bbbettracker')initBbTracker();if(name==='today')initToday();if(name==='bets-combined')initBetsPage();if(name==='monthly')initMonthly();if(name==='monthlyprofit')initMonthlyProfit();if(name==='assistantmonthly')initAssistantMonthly();if(name==='todo')initTodo();if(name==='payments')initPaymentsPage();stopOddscheckerEVRefresh();}
 const TOP_SEC_MAP={bets:'bets-menu',calc:'calc-menu',ledger:'ledger',bettracking:'bettracking',stats:'stats-menu',betalerts:'bet-alerts'};
 function showTopSec(name){if(freezeRoleBlocks(name))return;BA_RETURN_TAB=null;document.getElementById('view-home').style.display='none';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');document.getElementById('view-'+TOP_SEC_MAP[name]).style.display='block';window.scrollTo({top:0,behavior:'smooth'});if(name==='stats')renderStatsMenu();if(name==='calc')loadOddscheckerEV();stopOddscheckerEVRefresh();if(name==='betalerts')initBetAlerts();else stopBetAlerts();}
 // Jump straight to a specific Bet Alerts tab (used by the Calculations menu shortcuts and the
@@ -18199,6 +18193,7 @@ const BA_EDGES = [
   { key: 'unmatched', label: 'OC Coverage',   panel: 'ba-panel-unmatched', priced: false },
   { key: 'outliers', label: 'Outliers',       panel: 'ba-panel-outliers', priced: false },
   { key: 'grosvenor', label: 'Grosvenor',     panel: 'ba-panel-grosvenor', priced: false },
+  { key: 'sharpmulti', label: 'SharpBetting', panel: 'ba-panel-sharpmulti', priced: false },
 ].filter(e => e.key !== 'corners' || CORNER_PREDICTIONS_ENABLED);
 let BA_BOOKS = null;             // { canonicalBookie: bool } — null until first load (= all on)
 let BA_ACTIVE = (function(){ try { return localStorage.getItem('bb_betalert_tab') || 'oc-ev'; } catch(e) { return 'oc-ev'; } })();
@@ -18361,7 +18356,7 @@ function baUpdateMenuTag(){
   // rest"), not bets priced against a fair, so they're left out as well.
   // Early Prices is a paper-trade model (2026-10-24) — kept out of the value count for now.
   // Ones to Watch ('watch') left out too (2026-11-01, user request).
-  const NOT_VALUE = new Set(['corners', 'unmatched', 'errors', 'outliers', 'grosvenor', 'early', 'watch', 'bbtracker']);
+  const NOT_VALUE = new Set(['corners', 'unmatched', 'errors', 'outliers', 'grosvenor', 'early', 'watch', 'bbtracker', 'sharpmulti']);
   const corners = BA_COUNTS['corners'] || 0;
   const value = BA_EDGES.reduce((s, e) => s + (NOT_VALUE.has(e.key) ? 0 : (BA_COUNTS[e.key] || 0)), 0);
   el.textContent = (value || corners) ? `${value} value · ${corners} corner` : '—';
@@ -18494,6 +18489,8 @@ function loadBaEdge(key, isPoll){
     loadBaUnmatched();
   } else if (key === 'outliers') {
     loadBaOutliers();
+  } else if (key === 'sharpmulti') {
+    if (!isPoll) initSharpMulti();             // builder results must survive the 60s poll, so only on tab open
   } else if (key === 'grosvenor') {
     loadBaGrosvenor();
   } else if (key === 'early') {
@@ -18701,6 +18698,7 @@ function smRefreshPool() {
   const pool = smLegPool();
   const events = new Set(pool.map(p => p.event));
   const t = SM_UPDATED ? new Date(SM_UPDATED).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'never';
+  if (typeof baSetCount === 'function') baSetCount('sharpmulti', pool.length);
   document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}`;
 }
 
