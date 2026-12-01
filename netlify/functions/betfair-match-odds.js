@@ -737,7 +737,7 @@ async function matchStateAction(params, appKey, session) {
   // ratio but little probability). A KEY scoreline that carries real mass (price <= 15) must be tight, else the grid is
   // rejected; a wide long-priced key cell (e.g. 0-0 in a lopsided game) is simply Poisson-filled.
   const gridObs = (m, keyCells, label) => {
-    const q = quote(m, n => { const g = /^(d) - (d)$/.exec(n.trim()); return g ? g[1] + '-' + g[2] : null; });
+    const q = quote(m, n => { const g = /^(\d) - (\d)$/.exec(n.trim()); return g ? g[1] + '-' + g[2] : null; });
     const obs = {}; let worst = 0;
     for (const [k, c] of Object.entries(q || {})) {
       if (!(c.back && c.lay)) continue;
