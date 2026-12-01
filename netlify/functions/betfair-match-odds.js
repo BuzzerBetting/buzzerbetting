@@ -693,6 +693,11 @@ const MS_KEY_FULL = ['0-0', '1-0', '0-1', '1-1', '2-0', '0-2', '2-1', '1-2'];  /
 const MS_KEY_HALF = ['0-0', '1-0', '0-1', '1-1'];
 async function matchStateAction(params, appKey, session) {
   const { home, away, team, mkt, line } = params;
+  // Optional bet365-via-Oddschecker team lines (devigged OVER fair odds at a line), keyed by team name:
+  // hName/hLine/hOdds and aName/aLine/aOdds. Used when Betfair has no (tight) team Over 1.5 market.
+  const ovr = [];
+  for (const p of ['h', 'a']) if (params[p + 'Name'] && parseFloat(params[p + 'Odds']) > 1 && parseFloat(params[p + 'Line']) >= 0.5)
+    ovr.push({ name: params[p + 'Name'], line: parseFloat(params[p + 'Line']), odds: parseFloat(params[p + 'Odds']) });
   const fail = (error, extra) => ({ statusCode: 200, headers: CORS, body: JSON.stringify({ ok: false, error, ...(extra || {}) }) });
   if (!home || !away || !team || !mkt) return { statusCode: 400, headers: CORS, body: JSON.stringify({ ok: false, error: 'home, away, team and mkt required' }) };
   const event = await findEventByHomeAway(home, away, appKey, session);
@@ -705,9 +710,11 @@ async function matchStateAction(params, appKey, session) {
   const byName = re => (cat || []).find(m => re.test((m.marketName || '').trim()));
   const teamLine = i => (cat || []).find(m => { const g = /^(.+) Over\/Under 1\.5 Goals$/.exec((m.marketName || '').trim()); return g && fuzzyTeamMatch(parts[i], g[1]); });
   const mk = { home: teamLine(0), away: teamLine(1), fh: byName(/^First Half Goals 1\.5$/i), cs: byName(/^Correct Score$/i), hts: byName(/^Half Time Score$/i) };
-  const missing = Object.entries(mk).filter(([, v]) => !v).map(([k]) => k);
+  const ovrFor = i => ovr.find(o => fuzzyTeamMatch(o.name, parts[i]));
+  const ovrSide = { home: ovrFor(0), away: ovrFor(1) };
+  const missing = Object.entries(mk).filter(([k, v]) => !v && !(ovrSide[k])).map(([k]) => k);
   if (missing.length) return fail('market(s) missing: ' + missing.join(','), { startTime: event.openDate, missing });
-  const ids = Object.values(mk).map(m => m.marketId);
+  const ids = Object.values(mk).filter(Boolean).map(m => m.marketId);
   const books = await bfCall('listMarketBook', { marketIds: ids, priceProjection: { priceData: ['EX_BEST_OFFERS'] } }, appKey, session);
   const quote = (m, test) => {
     const b = (books || []).find(x => x.marketId === m.marketId); if (!b) return null;
@@ -720,8 +727,9 @@ async function matchStateAction(params, appKey, session) {
     return out;
   };
   const overQ = m => { const q = quote(m, n => /^over/i.test(n.trim()) ? 'over' : null); return q && q.over; };
-  const lines = { home: overQ(mk.home), away: overQ(mk.away), fh: overQ(mk.fh) };
+  const lines = { home: mk.home ? overQ(mk.home) : null, away: mk.away ? overQ(mk.away) : null, fh: overQ(mk.fh) };
   for (const [k, q] of Object.entries(lines)) {
+    if (ovrSide[k]) continue;  // team line supplied by the caller (bet365 devig) — Betfair's own is not used
     if (!q || !q.back || !q.lay) return fail(`${k} Over 1.5 not quoted both sides`, { startTime: event.openDate });
     if (q.spread > MS_LINE_SPREAD_MAX) return fail(`${k} Over 1.5 spread too wide (${(q.spread * 100).toFixed(1)}%)`, { startTime: event.openDate });
   }
@@ -734,7 +742,8 @@ async function matchStateAction(params, appKey, session) {
   };
   const full = gridObs(mk.cs, MS_KEY_FULL, 'Correct Score'); if (full.error) return fail(full.error, { startTime: event.openDate });
   const half = gridObs(mk.hts, MS_KEY_HALF, 'Half Time Score'); if (half.error) return fail(half.error, { startTime: event.openDate });
-  const r = MS_MODEL.run({ home: { line: 1.5, odds: lines.home.back }, away: { line: 1.5, odds: lines.away.back }, firstHalf: { line: 1.5, odds: (lines.fh.back + lines.fh.lay) / 2 }, fullScore: full.obs, halfScore: half.obs }, { sheetFaithful: true });
+  const teamIn = k => ovrSide[k] ? { line: ovrSide[k].line, odds: ovrSide[k].odds } : { line: 1.5, odds: lines[k].back };
+  const r = MS_MODEL.run({ home: teamIn('home'), away: teamIn('away'), firstHalf: { line: 1.5, odds: (lines.fh.back + lines.fh.lay) / 2 }, fullScore: full.obs, halfScore: half.obs }, { sheetFaithful: true });
   const side = teamIsHome ? 'home' : 'away';
   let fair = null;
   if (mkt === 'both-halves') fair = r.winBothHalves[side];
@@ -742,9 +751,10 @@ async function matchStateAction(params, appKey, session) {
   else if (mkt === 'win-over') fair = MS_MODEL.resultAndOver(r.grid, side, parseFloat(line));
   else return fail('unknown mkt ' + mkt);
   if (!fair || !isFinite(fair)) return fail('model returned no fair');
-  const worstSpread = Math.max(lines.home.spread, lines.away.spread, lines.fh.spread, full.worst, half.worst);
-  return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, startTime: event.openDate, eventName: event.name, fair, confidence: worstSpread <= 0.04 ? 'green' : 'yellow',
-    worstSpread, xg: r.xg, lineSpreads: { home: lines.home.spread, away: lines.away.spread, firstHalf: lines.fh.spread }, cellsUsed: { full: Object.keys(full.obs).length, half: Object.keys(half.obs).length } }) };
+  const worstSpread = Math.max(ovrSide.home ? 0 : lines.home.spread, ovrSide.away ? 0 : lines.away.spread, lines.fh.spread, full.worst, half.worst);
+  const usedB365 = !!(ovrSide.home || ovrSide.away);
+  return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, startTime: event.openDate, eventName: event.name, fair, confidence: (!usedB365 && worstSpread <= 0.04) ? 'green' : 'yellow', teamLineSource: { home: ovrSide.home ? 'b365' : 'bfex', away: ovrSide.away ? 'b365' : 'bfex' },
+    worstSpread, xg: r.xg, lineSpreads: { home: lines.home && lines.home.spread, away: lines.away && lines.away.spread, firstHalf: lines.fh.spread }, cellsUsed: { full: Object.keys(full.obs).length, half: Object.keys(half.obs).length } }) };
 }
 
 async function runAction(action, params, appKey, session) {
