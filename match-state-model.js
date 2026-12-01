@@ -50,6 +50,7 @@ function run(inp, opts = {}) {
   for (let h = 0; h <= 10; h++) for (let a = 0; a <= 10; a++) { const p = F[h][a]; if (h > a) pHome += p; else if (h === a) pDraw += p; else pAway += p; if (h > 0 && a === 0) wtnH += p; if (a > 0 && h === 0) wtnA += p; }
   const fair = p => p > 0 ? 1 / p : null;
   return {
+    grid: F,
     xg: { home: lamH, away: lamA, home1H: h1H, away1H: a1H, home2H: h2H, away2H: a2H, firstHalfTotal: lamHalf },
     gridOverround: { full: full.total, firstHalf: half.total },
     firstHalfResult: { home: fair(p1Hw), draw: fair(p1Hd), away: fair(p1Ha) },
@@ -60,4 +61,15 @@ function run(inp, opts = {}) {
     winBothHalves: { home: fair(p1Hw * p2Hw), away: fair(p1Ha * p2Ha) },
   };
 }
-module.exports = { run, solveLambda, buildGrid };
+// Team result AND total goals over a line (sheet: 'calc hidden' Y168:AA168) — probability off the normalised full-match
+// grid, "over X.5" meaning total goals >= INT(line + 0.5). side: 'home' | 'draw' | 'away'.
+function resultAndOver(grid, side, line) {
+  const need = Math.floor(line + 0.5);
+  let p = 0;
+  for (let h = 0; h < grid.length; h++) for (let a = 0; a < grid[h].length; a++) {
+    const ok = side === 'home' ? h > a : side === 'away' ? a > h : h === a;
+    if (ok && h + a >= need) p += grid[h][a];
+  }
+  return p > 0 ? 1 / p : null;
+}
+module.exports = { run, solveLambda, buildGrid, resultAndOver };

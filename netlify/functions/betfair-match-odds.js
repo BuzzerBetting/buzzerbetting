@@ -681,7 +681,74 @@ async function fetchTvCard(q, appKey, session) {
   return out;
 }
 
+// ---- match-state (2026-12-01): the user's "Match State / Scoreline Model" Google Sheet, ported to match-state-model.js.
+// Prices Win Both Halves / Win Either Half / Win & Over X.5 for a team off Betfair's Correct Score + Half Time Score
+// grids and the team / 1st-half Over 1.5 lines (user: sheet-exact maths; quality gate = back/lay tightness, not
+// matched). A grid cell only counts when quoted both sides within MS_CELL_SPREAD_MAX; the rest are Poisson-filled
+// (sheet behaviour). Team lines use the BACK price only, as the sheet's circular T121 effectively does.
+const MS_MODEL = require('../../match-state-model.js');
+const MS_LINE_SPREAD_MAX = 0.06;   // lay/back - 1, team + 1st-half Over 1.5 lines
+const MS_CELL_SPREAD_MAX = 0.10;   // correct-score / half-time-score cells
+const MS_KEY_FULL = ['0-0', '1-0', '0-1', '1-1', '2-0', '0-2', '2-1', '1-2'];  // must all be tight
+const MS_KEY_HALF = ['0-0', '1-0', '0-1', '1-1'];
+async function matchStateAction(params, appKey, session) {
+  const { home, away, team, mkt, line } = params;
+  const fail = (error, extra) => ({ statusCode: 200, headers: CORS, body: JSON.stringify({ ok: false, error, ...(extra || {}) }) });
+  if (!home || !away || !team || !mkt) return { statusCode: 400, headers: CORS, body: JSON.stringify({ ok: false, error: 'home, away, team and mkt required' }) };
+  const event = await findEventByHomeAway(home, away, appKey, session);
+  if (!event) return fail(`event not found: ${home} v ${away}`);
+  const parts = (event.name || '').split(' v ');
+  if (parts.length !== 2) return fail('unexpected event name ' + event.name);
+  const teamIsHome = fuzzyTeamMatch(team, parts[0]);
+  if (!teamIsHome && !fuzzyTeamMatch(team, parts[1])) return fail(`team ${team} not in ${event.name}`);
+  const cat = await bfCall('listMarketCatalogue', { filter: { eventIds: [event.id] }, marketProjection: ['RUNNER_DESCRIPTION'], maxResults: 300 }, appKey, session);
+  const byName = re => (cat || []).find(m => re.test((m.marketName || '').trim()));
+  const teamLine = i => (cat || []).find(m => { const g = /^(.+) Over\/Under 1\.5 Goals$/.exec((m.marketName || '').trim()); return g && fuzzyTeamMatch(parts[i], g[1]); });
+  const mk = { home: teamLine(0), away: teamLine(1), fh: byName(/^First Half Goals 1\.5$/i), cs: byName(/^Correct Score$/i), hts: byName(/^Half Time Score$/i) };
+  const missing = Object.entries(mk).filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length) return fail('market(s) missing: ' + missing.join(','), { startTime: event.openDate, missing });
+  const ids = Object.values(mk).map(m => m.marketId);
+  const books = await bfCall('listMarketBook', { marketIds: ids, priceProjection: { priceData: ['EX_BEST_OFFERS'] } }, appKey, session);
+  const quote = (m, test) => {
+    const b = (books || []).find(x => x.marketId === m.marketId); if (!b) return null;
+    const out = {};
+    for (const r of b.runners || []) {
+      const meta = (m.runners || []).find(x => x.selectionId === r.selectionId); const name = (meta && meta.runnerName) || '';
+      const back = r.ex?.availableToBack?.[0]?.price, lay = r.ex?.availableToLay?.[0]?.price;
+      const k = test(name); if (k) out[k] = { back, lay, spread: (back && lay) ? lay / back - 1 : null };
+    }
+    return out;
+  };
+  const overQ = m => { const q = quote(m, n => /^over/i.test(n.trim()) ? 'over' : null); return q && q.over; };
+  const lines = { home: overQ(mk.home), away: overQ(mk.away), fh: overQ(mk.fh) };
+  for (const [k, q] of Object.entries(lines)) {
+    if (!q || !q.back || !q.lay) return fail(`${k} Over 1.5 not quoted both sides`, { startTime: event.openDate });
+    if (q.spread > MS_LINE_SPREAD_MAX) return fail(`${k} Over 1.5 spread too wide (${(q.spread * 100).toFixed(1)}%)`, { startTime: event.openDate });
+  }
+  const gridObs = (m, keyCells, label) => {
+    const q = quote(m, n => { const g = /^(\d) - (\d)$/.exec(n.trim()); return g ? g[1] + '-' + g[2] : null; });
+    const obs = {}; let worst = 0;
+    for (const [k, c] of Object.entries(q || {})) if (c.back && c.lay && c.spread <= MS_CELL_SPREAD_MAX) obs[k] = (c.back + c.lay) / 2;
+    for (const k of keyCells) { if (!obs[k]) return { error: `${label} ${k} not quoted tightly` }; worst = Math.max(worst, q[k].spread); }
+    return { obs, worst };
+  };
+  const full = gridObs(mk.cs, MS_KEY_FULL, 'Correct Score'); if (full.error) return fail(full.error, { startTime: event.openDate });
+  const half = gridObs(mk.hts, MS_KEY_HALF, 'Half Time Score'); if (half.error) return fail(half.error, { startTime: event.openDate });
+  const r = MS_MODEL.run({ home: { line: 1.5, odds: lines.home.back }, away: { line: 1.5, odds: lines.away.back }, firstHalf: { line: 1.5, odds: (lines.fh.back + lines.fh.lay) / 2 }, fullScore: full.obs, halfScore: half.obs }, { sheetFaithful: true });
+  const side = teamIsHome ? 'home' : 'away';
+  let fair = null;
+  if (mkt === 'both-halves') fair = r.winBothHalves[side];
+  else if (mkt === 'either-half') fair = r.winEitherHalf[side];
+  else if (mkt === 'win-over') fair = MS_MODEL.resultAndOver(r.grid, side, parseFloat(line));
+  else return fail('unknown mkt ' + mkt);
+  if (!fair || !isFinite(fair)) return fail('model returned no fair');
+  const worstSpread = Math.max(lines.home.spread, lines.away.spread, lines.fh.spread, full.worst, half.worst);
+  return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, startTime: event.openDate, eventName: event.name, fair, confidence: worstSpread <= 0.04 ? 'green' : 'yellow',
+    worstSpread, xg: r.xg, lineSpreads: { home: lines.home.spread, away: lines.away.spread, firstHalf: lines.fh.spread }, cellsUsed: { full: Object.keys(full.obs).length, half: Object.keys(half.obs).length } }) };
+}
+
 async function runAction(action, params, appKey, session) {
+  if (action === 'match-state') return matchStateAction(params, appKey, session);
   if (action === 'tv-card') {
     const events = await fetchTvCard(String(params.q || 'Celebrity'), appKey, session);
     return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, count: events.length, events }) };
