@@ -13378,6 +13378,11 @@ const VIPER_TYPE_KEYS = { 'Viper Horse': 'personal', 'Viper Horse (VA)': 'va' };
 const VIPER_SLIPS = ['Single', 'Double', 'Treble', '4-Fold'];
 const VIPER_SLIP_TAB = { Single: 'Singles', Double: 'Doubles', Treble: 'Trebles', '4-Fold': '4-Folds' };
 const VIPER_STATE = { personal: { tab: 'Single', bets: [] }, va: { tab: 'Single', bets: [] } };
+// Returns mode (Assistant / VA side): the screenshot is parsed in full, outcome included, but the P/L
+// is NOT taken from the slip. Bets are booked OPEN (stake debited as normal) and the staff member
+// types the bookie RETURN (money back incl. stake) per bet; P/L = returns - stake, settled then.
+const VIPER_RETURNS_MODE = { personal: false, va: true };
+function viperResultFor(outcome) { return outcome === 'Lost' ? 'lost' : outcome === 'Void' ? 'void' : 'won'; }
 let vhAccounts = [];
 const vhBatch = { personal: [], va: [] };
 let vhSeq = 0;
@@ -13967,9 +13972,10 @@ function viperSkeletonHtml(group) {
 }
 
 function viperAgg(bets) {
-  let stake = 0, pl = 0, ev = 0, won = 0, placed = 0, lost = 0, voids = 0;
+  let stake = 0, pl = 0, ev = 0, won = 0, placed = 0, lost = 0, voids = 0, settledStake = 0, pend = 0;
   bets.forEach(b => {
     stake += viperNumF(b.total_stake);
+    if (b.result === 'open') pend++; else settledStake += viperNumF(b.total_stake);
     pl += viperNumF(b.pl);
     ev += viperNumF(b.fields && b.fields.EV);
     const o = b.fields && b.fields.Outcome;
@@ -13977,7 +13983,7 @@ function viperAgg(bets) {
   });
   const decided = won + placed + lost;
   return { n: bets.length, stake, pl, ev, won, placed, lost, voids,
-    roi: stake > 0 ? pl / stake * 100 : 0,
+    pend, roi: settledStake > 0 ? pl / settledStake * 100 : 0,
     wr: decided > 0 ? (won + placed) / decided * 100 : 0 };
 }
 
@@ -13991,7 +13997,7 @@ function viperRenderKpis(group) {
   const plc = a.pl > 0 ? 'var(--green)' : a.pl < 0 ? 'var(--red)' : 'var(--text2)';
   const evc = a.ev > 0 ? 'var(--green)' : a.ev < 0 ? 'var(--red)' : 'var(--text2)';
   vhEl(group, 'kpis').innerHTML =
-    viperKpiCard('Total bets', a.n.toLocaleString(), a.won + 'W · ' + a.placed + 'P · ' + a.lost + 'L') +
+    viperKpiCard('Total bets', a.n.toLocaleString(), a.won + 'W · ' + a.placed + 'P · ' + a.lost + 'L' + (a.pend ? ' · ' + a.pend + ' awaiting returns' : '')) +
     viperKpiCard('Turnover', fmtGBP(a.stake, false)) +
     viperKpiCard('EV', fmtGBP(a.ev), null, evc) +
     viperKpiCard('P/L', fmtGBP(a.pl), null, plc) +
@@ -14025,11 +14031,44 @@ function viperRenderTab(group) {
     wrap.innerHTML = '<div class="card" style="padding:22px;color:var(--text3);font-size:13px">No ' + VIPER_SLIP_TAB[slip].toLowerCase() + ' filed yet.</div>';
     return;
   }
-  wrap.innerHTML = slip === 'Single' ? viperSinglesTable(group, rows) : viperMultiTable(group, rows);
+  const pendN = VIPER_RETURNS_MODE[group] ? rows.filter(b => b.result === 'open').length : 0;
+  const banner = pendN ? '<div class="card card-pad" style="margin-bottom:10px;border-color:var(--amber);color:var(--amber);font-size:13px"><i class="ti ti-clock"></i> ' + pendN + ' bet' + (pendN === 1 ? '' : 's') + ' awaiting returns — enter what the bookie paid back (stake is taken off automatically).</div>' : '';
+  wrap.innerHTML = banner + (slip === 'Single' ? viperSinglesTable(group, rows) : viperMultiTable(group, rows));
 }
 
 function viperEditBtn(id) {
   return '<button onclick="viperEditBet(' + id + ')" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:3px 8px;font-size:11px;color:var(--text2);cursor:pointer;font-family:inherit">Edit</button>';
+}
+
+// P/L cell. Returns-mode + still open -> inline Returns box (outcome picker only if the slip had none).
+function viperPlCell(group, b, plc, pl, rowspan) {
+  const rs = rowspan ? ' rowspan="' + rowspan + '" style="vertical-align:top;' : ' style="';
+  if (VIPER_RETURNS_MODE[group] && b.result === 'open') {
+    const f = b.fields || {};
+    const outSel = f.Outcome ? '' : '<select id="vh-out-' + b.id + '" style="font-size:11px;margin-bottom:4px"><option value="">Outcome…</option>' + ['Won','Placed','Lost','Void'].map(o => '<option>' + o + '</option>').join('') + '</select><br>';
+    return '<td class="r"' + rs + 'white-space:nowrap">' + outSel +
+      '<input type="number" step="0.01" min="0" id="vh-ret-' + b.id + '" placeholder="Returns £" style="width:92px" onkeydown="if(event.key===\'Enter\')viperSaveReturns(' + b.id + ',\'' + group + '\')"> ' +
+      '<button class="add-btn" style="font-size:11px;padding:3px 8px;background:var(--brand);color:#fff;border-color:var(--brand)" onclick="viperSaveReturns(' + b.id + ',\'' + group + '\')">Save</button></td>';
+  }
+  return '<td class="r tn"' + rs + 'color:' + plc + ';font-weight:500">' + (pl === 0 && b.result === 'open' ? '—' : viperMoney(pl)) + '</td>';
+}
+async function viperSaveReturns(id, group) {
+  const hit = viperFindBet(id); if (!hit) return;
+  const bet = hit.bet, f = bet.fields || {};
+  const R = parseFloat(document.getElementById('vh-ret-' + id).value);
+  if (!isFinite(R) || R < 0) { alert('Enter the total return from the bookie (0 for a loser).'); return; }
+  const sel = document.getElementById('vh-out-' + id);
+  const outcome = f.Outcome || (sel && sel.value) || '';
+  if (!outcome) { alert('Pick the outcome (Won / Placed / Lost / Void).'); return; }
+  const stake = viperNumF(bet.total_stake);
+  if (outcome === 'Lost' && R > 0 && !confirm('Outcome is Lost but you entered a return of £' + R.toFixed(2) + '. Save anyway?')) return;
+  if ((outcome === 'Won' || outcome === 'Placed') && R === 0 && !confirm('Outcome is ' + outcome + ' but the return is £0. Save anyway?')) return;
+  try {
+    const d = await ledgerApi('bets/' + id + '/settle', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ result: viperResultFor(outcome), pl: +(R - stake).toFixed(2), extraFields: { Outcome: outcome, Returns: +R.toFixed(2) } }) });
+    if (!d.ok) { alert(d.error || 'Failed to save'); return; }
+    openViperSection(group);
+  } catch (e) { alert('Network error'); }
 }
 
 function viperSinglesTable(group, rows) {
@@ -14046,12 +14085,12 @@ function viperSinglesTable(group, rows) {
       '<td class="r tn">£' + viperNumF(b.total_stake).toFixed(2) + '</td>' +
       '<td style="white-space:nowrap">' + escapeHtml(f.Terms || '—') + '</td>' +
       '<td>' + viperOutcomeBadge(f.Outcome) + '</td>' +
-      '<td class="r tn" style="color:' + plc + ';font-weight:500">' + (pl === 0 ? '—' : viperMoney(pl)) + '</td>' +
+      viperPlCell(group, b, plc, pl, 0) +
       '<td class="r">' + viperEditBtn(b.id) + '</td>' +
       '</tr>';
   }).join('');
   return '<div class="card"><div style="overflow-x:auto;max-height:560px;overflow-y:auto"><table class="dt" style="min-width:840px"><thead style="position:sticky;top:0;z-index:2;background:var(--surface)"><tr>' +
-    '<th style="min-width:150px">Horse</th><th>Bookie</th><th>Account ID</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th>Outcome</th><th class="r">P/L</th><th></th>' +
+    '<th style="min-width:150px">Horse</th><th>Bookie</th><th>Account ID</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th>Outcome</th><th class="r">' + (VIPER_RETURNS_MODE[group] ? 'Returns / P/L' : 'P/L') + '</th><th></th>' +
     '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
 }
 
@@ -14075,13 +14114,13 @@ function viperMultiTable(group, rows) {
       tr += '<td style="white-space:nowrap">' + escapeHtml(lg.Terms || lg.terms || '—') + '</td>';
       if (first) tr +=
         '<td rowspan="' + n + '" style="vertical-align:top">' + viperOutcomeBadge(f.Outcome) + '</td>' +
-        '<td class="r tn" rowspan="' + n + '" style="vertical-align:top;color:' + plc + ';font-weight:500">' + (pl === 0 ? '—' : viperMoney(pl)) + '</td>' +
+        viperPlCell(group, b, plc, pl, n) +
         '<td class="r" rowspan="' + n + '" style="vertical-align:top">' + viperEditBtn(b.id) + '</td>';
       return tr + '</tr>';
     }).join('');
   }).join('');
   return '<div class="card"><div style="overflow-x:auto;max-height:560px;overflow-y:auto"><table class="dt" style="min-width:920px"><thead style="position:sticky;top:0;z-index:2;background:var(--surface)"><tr>' +
-    '<th>Race</th><th style="min-width:130px">Horse</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Slip EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th>Outcome</th><th class="r">P/L</th><th></th>' +
+    '<th>Race</th><th style="min-width:130px">Horse</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Slip EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th>Outcome</th><th class="r">' + (VIPER_RETURNS_MODE[group] ? 'Returns / P/L' : 'P/L') + '</th><th></th>' +
     '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
 }
 
@@ -14106,8 +14145,11 @@ function viperEditBet(id) {
     '<label class="lbl">Outcome</label><select id="viper-edit-outcome">' +
     ['Won', 'Placed', 'Lost', 'Void'].map(o => '<option' + (f.Outcome === o ? ' selected' : '') + '>' + o + '</option>').join('') +
     '</select>' +
-    '<label class="lbl" style="margin-top:10px">P/L (£, as shown on Viper)</label>' +
-    '<input type="number" step="0.01" id="viper-edit-pl" value="' + viperNumF(bet.pl) + '">' +
+    (VIPER_RETURNS_MODE[group]
+      ? '<label class="lbl" style="margin-top:10px">Returns (£ paid back by the bookie, stake included — stake £' + viperNumF(bet.total_stake).toFixed(2) + ' is taken off for you)</label>' +
+        '<input type="number" step="0.01" min="0" id="viper-edit-ret" value="' + (f.Returns != null ? f.Returns : (bet.result === 'open' ? '' : +(viperNumF(bet.pl) + viperNumF(bet.total_stake)).toFixed(2))) + '">'
+      : '<label class="lbl" style="margin-top:10px">P/L (£, as shown on Viper)</label>' +
+        '<input type="number" step="0.01" id="viper-edit-pl" value="' + viperNumF(bet.pl) + '">') +
     '<div style="display:flex;gap:8px;margin-top:16px">' +
     '<button class="add-btn" style="background:var(--brand);color:#fff;border-color:var(--brand)" onclick="viperSaveEdit(' + id + ',\'' + group + '\')">Save</button>' +
     '<button class="add-btn" onclick="document.getElementById(\'viper-edit-overlay\').remove()">Cancel</button>' +
@@ -14118,14 +14160,23 @@ function viperEditBet(id) {
 async function viperSaveEdit(id, group) {
   const msg = document.getElementById('viper-edit-msg');
   const outcome = document.getElementById('viper-edit-outcome').value;
-  const pl = parseFloat(document.getElementById('viper-edit-pl').value);
-  if (!isFinite(pl)) { msg.innerHTML = '<span style="color:var(--red)">Enter a P/L figure.</span>'; return; }
-  const result = outcome === 'Lost' ? 'lost' : outcome === 'Void' ? 'void' : 'won';
+  const retMode = VIPER_RETURNS_MODE[group];
+  const hit = viperFindBet(id);
+  let pl, returns = null;
+  if (retMode) {
+    returns = parseFloat(document.getElementById('viper-edit-ret').value);
+    if (!isFinite(returns) || returns < 0) { msg.innerHTML = '<span style="color:var(--red)">Enter the return (0 for a loser).</span>'; return; }
+    pl = returns - viperNumF(hit && hit.bet.total_stake);
+  } else {
+    pl = parseFloat(document.getElementById('viper-edit-pl').value);
+    if (!isFinite(pl)) { msg.innerHTML = '<span style="color:var(--red)">Enter a P/L figure.</span>'; return; }
+  }
+  const result = viperResultFor(outcome);
   msg.textContent = 'Saving…';
   try {
     const d = await ledgerApi('bets/' + id + '/settle', {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ result, pl: +pl.toFixed(2), extraFields: { Outcome: outcome } }),
+      body: JSON.stringify({ result, pl: +pl.toFixed(2), extraFields: retMode ? { Outcome: outcome, Returns: +returns.toFixed(2) } : { Outcome: outcome } }),
     });
     if (!d.ok) { msg.innerHTML = '<span style="color:var(--red)">' + escapeHtml(d.error || 'Failed') + '</span>'; return; }
     document.getElementById('viper-edit-overlay').remove();
@@ -14154,7 +14205,7 @@ function viperRenderFileCard(group) {
     '<button class="add-btn" onclick="viperToggleFileBody(\'' + group + '\')" id="vh-' + px + '-filetoggle">Open</button>' +
     '</div>' +
     '<div id="vh-' + px + '-filebody" style="display:none">' +
-    '<div style="font-size:12.5px;color:var(--text3);margin:8px 0 12px">Paste screenshots of <b>settled</b> Viper bets — singles list rows or multiple slips, one or many per image. Each bet\'s account is read from its <b>Notes</b> value; the P/L shown on the slip is what hits the balance.</div>' +
+    '<div style="font-size:12.5px;color:var(--text3);margin:8px 0 12px">Paste screenshots of <b>settled</b> Viper bets — singles list rows or multiple slips, one or many per image. Each bet\'s account is read from its <b>Notes</b> value; ' + (VIPER_RETURNS_MODE[group] ? 'everything incl. the outcome is read off the slip, but <b>returns are left blank</b> — fill them in from the bookie once booked.' : 'the P/L shown on the slip is what hits the balance.') + '</div>' +
     '<div id="vh-' + px + '-paste" tabindex="0" onclick="this.focus()" ondragover="event.preventDefault();this.style.borderColor=\'var(--brand)\'" ondragleave="this.style.borderColor=\'var(--border)\'" ondrop="viperHandleDrop(\'' + group + '\',event)" ' +
     'style="border:1.5px dashed var(--border);border-radius:var(--radius);padding:18px 16px;text-align:center;color:var(--text3);font-size:13px;cursor:pointer;outline:none">' +
     '<i class="ti ti-clipboard" style="font-size:18px;display:block;margin-bottom:6px"></i>Click here, then press Ctrl+V — paste as many as you like' +
@@ -14295,7 +14346,7 @@ function viperRenderBatch(group) {
       inner = entry.bets.map((bt, bi) => {
         const k = bt.key;
         const warn = bt.warnings.length ? '<div style="color:var(--amber);font-size:11.5px;margin-bottom:6px"><i class="ti ti-alert-triangle"></i> ' + bt.warnings.map(escapeHtml).join(' · ') + '</div>' : '';
-        if (bt.booked) return '<div style="border-top:.5px solid var(--border);padding:10px 0;color:var(--green);font-size:12.5px"><i class="ti ti-check"></i> Booked — ' + escapeHtml(bt.slip + ' · ' + (bt.accountCode || '') + ' · ' + viperMoney(viperNumF(bt.pl))) + '</div>';
+        if (bt.booked) return '<div style="border-top:.5px solid var(--border);padding:10px 0;color:var(--green);font-size:12.5px"><i class="ti ti-check"></i> Booked — ' + escapeHtml(bt.slip + ' · ' + (bt.accountCode || '') + ' · ' + (VIPER_RETURNS_MODE[group] ? 'awaiting returns' : viperMoney(viperNumF(bt.pl)))) + '</div>';
         const isDup = !!dupMap[bt.key];
         const err = bt.submitError ? '<div style="color:var(--red);font-size:12px;margin-top:6px">' + escapeHtml(bt.submitError) + '</div>' : '';
         let legFields = '';
@@ -14313,7 +14364,7 @@ function viperRenderBatch(group) {
           '<div><label class="lbl">Bookie</label><input type="text" value="' + escapeHtml(bt.bookie) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'bookie\',this.value)"></div>' +
           '<div style="grid-column:1/3"><label class="lbl">Account' + (bt.accountCode ? ' — screenshot: ' + escapeHtml(bt.accountCode + (bt.bookie ? ' @ ' + bt.bookie : '')) + (bt.accountId ? '' : ' — not matched, pick below') : '') + '</label><select onchange="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'accountId\',this.value)">' + acctOpts(bt.accountId) + '</select></div>' +
           '<div><label class="lbl">Total EW stake £</label><input type="number" step="0.01" value="' + bt.totalStake + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'totalStake\',this.value)"></div>' +
-          '<div><label class="lbl">P/L £ (off the slip)</label><input type="number" step="0.01" value="' + bt.pl + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'pl\',this.value)"></div>' +
+          (VIPER_RETURNS_MODE[group] ? '' : '<div><label class="lbl">P/L £ (off the slip)</label><input type="number" step="0.01" value="' + bt.pl + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'pl\',this.value)"></div>') +
           '<div><label class="lbl">Outcome</label><select onchange="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'outcome\',this.value)">' + ['', 'Won', 'Placed', 'Lost', 'Void'].map(o => '<option' + (bt.outcome === o ? ' selected' : '') + '>' + (o || '—') + '</option>').join('') + '</select></div>' +
           (bt.slip !== 'Single' ? '<div><label class="lbl">Slip EV%</label><input type="number" step="0.01" value="' + bt.slipEvPct + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'slipEvPct\',this.value)"></div>' : '') +
           '</div>' + legFields +
@@ -14352,9 +14403,10 @@ function viperClearBatch(group) {
 
 function viperBuildPayload(group, bt) {
   const stake = parseFloat(bt.totalStake);
+  const retMode = VIPER_RETURNS_MODE[group];
   const pl = parseFloat(bt.pl);
   if (!(stake > 0)) return { error: 'Total EW stake must be greater than £0.' };
-  if (!isFinite(pl)) return { error: 'Enter the P/L shown on the slip.' };
+  if (!retMode && !isFinite(pl)) return { error: 'Enter the P/L shown on the slip.' };
   if (!bt.accountId) return { error: 'Pick the account.' };
   const acc = vhAccounts.find(a => String(a.id) === String(bt.accountId));
   const code = acc ? (acc.account_id || bt.accountCode) : bt.accountCode;
@@ -14396,7 +14448,7 @@ function viperBuildPayload(group, bt) {
       date: raceDate || undefined,
       fields,
       legs: [{ account_id: +bt.accountId, stake: +stake.toFixed(2) }],
-      autoSettlePl: +pl.toFixed(2),
+      ...(retMode ? {} : { autoSettlePl: +pl.toFixed(2) }),
     },
   };
 }
