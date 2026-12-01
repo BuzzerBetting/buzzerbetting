@@ -2725,9 +2725,9 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div class="card card-pad" style="margin-bottom:12px">
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end">
       <div><label class="lbl">Place for</label><select id="sm-user"><option value="assistant">Assistant</option><option value="buzzer">Buzzer</option></select></div>
-      <div><label class="lbl">Multi type</label><select id="sm-type"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
-      <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1"></div>
-      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line"></div>
+      <div><label class="lbl">Multi type</label><select id="sm-type" onchange="smUpdateStake()"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
+      <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1" oninput="smUpdateStake()"></div>
+      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:4px;font-size:12px;line-height:1.4"></div></div>
       <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
       <div><label class="lbl">Day</label><select id="sm-day" onchange="smRefreshPool()"><option>All</option><option>Today</option><option>Tomorrow</option></select></div>
       <div><label class="lbl">Min leg odds</label><input type="number" id="sm-min-odds" value="1.25" step="0.05" oninput="smRefreshPool()"></div>
@@ -18672,6 +18672,7 @@ async function initSharpMulti() {
   sel.innerHTML = '<option value="__best">Best price (any bookie)</option>' + books.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
   sel.value = books.includes(cur) ? cur : (books.includes('Paddy Power') ? 'Paddy Power' : '__best');
   smRefreshPool();
+  smUpdateStake();
 }
 
 function smLegPool() {
@@ -18742,6 +18743,17 @@ function smMaxReturn(odds, minSize, unit) {
   return total * unit;
 }
 function smLines(n, minSize) { let c = 0; for (let mask = 1; mask < (1 << n); mask++) { let s = 0; for (let i = 0; i < n; i++) if (mask & (1 << i)) s++; if (s >= minSize) c++; } return c; }
+
+// Green total-stake readout under the Unit Stake box: unit x number of lines for the chosen multi type.
+function smUpdateStake() {
+  const el = document.getElementById('sm-total-stake'); if (!el) return;
+  const type = document.getElementById('sm-type').value, cfg = SM_TYPES[type];
+  const unit = parseFloat(document.getElementById('sm-unit').value) || 0;
+  const count = Math.max(1, parseInt(document.getElementById('sm-count').value, 10) || 1);
+  if (!unit) { el.innerHTML = ''; return; }
+  const lines = smLines(cfg.legs, cfg.minSize), per = unit * lines;
+  el.innerHTML = `<div style="color:var(--green);font-weight:600">Total stake £${per.toFixed(2)}</div><div style="color:var(--text3)">${lines} lines per ${type}${count > 1 ? ` · £${(per * count).toFixed(2)} for ${count}` : ''}</div>`;
+}
 
 function smGenerate() {
   const type = document.getElementById('sm-type').value;
