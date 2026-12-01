@@ -733,11 +733,23 @@ async function matchStateAction(params, appKey, session) {
     if (!q || !q.back || !q.lay) return fail(`${k} Over 1.5 not quoted both sides`, { startTime: event.openDate });
     if (q.spread > MS_LINE_SPREAD_MAX) return fail(`${k} Over 1.5 spread too wide (${(q.spread * 100).toFixed(1)}%)`, { startTime: event.openDate });
   }
+  // A cell counts when quoted both sides and lay/back-1 <= 10% (<= 20% for long prices, 15+, where a few ticks are a big
+  // ratio but little probability). A KEY scoreline that carries real mass (price <= 15) must be tight, else the grid is
+  // rejected; a wide long-priced key cell (e.g. 0-0 in a lopsided game) is simply Poisson-filled.
   const gridObs = (m, keyCells, label) => {
-    const q = quote(m, n => { const g = /^(\d) - (\d)$/.exec(n.trim()); return g ? g[1] + '-' + g[2] : null; });
+    const q = quote(m, n => { const g = /^(d) - (d)$/.exec(n.trim()); return g ? g[1] + '-' + g[2] : null; });
     const obs = {}; let worst = 0;
-    for (const [k, c] of Object.entries(q || {})) if (c.back && c.lay && c.spread <= MS_CELL_SPREAD_MAX) obs[k] = (c.back + c.lay) / 2;
-    for (const k of keyCells) { if (!obs[k]) return { error: `${label} ${k} not quoted tightly` }; worst = Math.max(worst, q[k].spread); }
+    for (const [k, c] of Object.entries(q || {})) {
+      if (!(c.back && c.lay)) continue;
+      const mid = (c.back + c.lay) / 2;
+      if (c.spread <= (mid <= 15 ? MS_CELL_SPREAD_MAX : 0.20)) obs[k] = mid;
+    }
+    for (const k of keyCells) {
+      if (obs[k]) { if ((q[k].back + q[k].lay) / 2 <= 15) worst = Math.max(worst, q[k].spread); continue; }
+      const c = q && q[k]; const px = c ? (c.back || c.lay) : null;
+      if (px && px <= 15) return { error: `${label} ${k} not quoted tightly` };
+      if (!px) return { error: `${label} ${k} not quoted` };
+    }
     return { obs, worst };
   };
   const full = gridObs(mk.cs, MS_KEY_FULL, 'Correct Score'); if (full.error) return fail(full.error, { startTime: event.openDate });
