@@ -72,4 +72,12 @@ function resultAndOver(grid, side, line) {
   }
   return p > 0 ? 1 / p : null;
 }
-module.exports = { run, solveLambda, buildGrid, resultAndOver };
+// Team wins AND both teams score (grid-based; used as the model cross-check against Betfair's Win & BTTS market).
+function resultAndBtts(grid, side) {
+  let p = 0;
+  for (let h = 1; h < grid.length; h++) for (let a = 1; a < grid[h].length; a++) {
+    if (side === 'home' ? h > a : a > h) p += grid[h][a];
+  }
+  return p > 0 ? 1 / p : null;
+}
+module.exports = { run, solveLambda, buildGrid, resultAndOver, resultAndBtts };
