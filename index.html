@@ -18609,10 +18609,35 @@ function renderBaWatch(){
       <td class="r" style="white-space:nowrap">
         <button title="${ticked ? 'Marked valid' : 'Mark valid'}" onclick="baWatchTick(${r.id})" ${ticked ? 'disabled' : ''} style="background:none;border:.5px solid var(--border);border-radius:6px;padding:3px 7px;cursor:pointer;color:${ticked ? 'var(--green)' : 'var(--text2)'};line-height:1"><i class="ti ti-check"></i></button>
         <button title="Remove" onclick="baWatchDelete(${r.id})" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:3px 7px;cursor:pointer;color:var(--red);line-height:1;margin-left:4px"><i class="ti ti-x"></i></button>
+        <button title="Log this bet" onclick="logBaWatchBet(${r.id})" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:3px 7px;cursor:pointer;color:var(--text2);line-height:1;margin-left:4px"><i class="ti ti-plus"></i> Log</button>
         <button title="Copy bet" onclick="copyBaWatchBet(${r.id},this)" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:3px 7px;cursor:pointer;color:var(--text2);line-height:1;margin-left:4px"><i class="ti ti-copy"></i></button>
       </td>
     </tr>`;
   }).join('');
+}
+// "Log" on a Ones to Watch row (2026-12-01) — for taking an early bet. Goes into the same Ledger >
+// Bets > Buzzer > Goal SOT Methods sheet as Calculated +EV bets, pre-filled the same way (Bookie,
+// Match, Market, Player, Fair odds, Odds); account and stake are left for the user.
+function logBaWatchBet(id){
+  const r = BA_WATCH_RENDERED_ROWS.find(x => x.id === id) || BA_WATCH_ROWS.find(x => x.id === id);
+  if (!r) return;
+  showSec('bets-combined');
+  document.getElementById('bets-user-select').value = 'buzzer';
+  onBetsUserChange();
+  document.getElementById('bets-type-select').value = 'Goal SOT Methods';
+  onBetsTypeChange();
+  toggleBetsAddForm();
+  const setVal = (k, v) => { const el = document.getElementById(k); if (el) el.value = (v == null ? '' : v); };
+  setVal('bef-Book', ocBookieName(r.bookie) || r.bookie);
+  setVal('bef-Match', r.match);
+  setVal('bef-Market', r.market);
+  setVal('bef-Player', r.selection);
+  setVal('bef-fair-odds', r.fair != null ? Number(r.fair).toFixed(2) : '');
+  const oddsInput = document.querySelector('#bet-entry-legs .leg-odds');
+  if (oddsInput) oddsInput.value = r.odds ?? '';
+  if (typeof recalcBetEntryEV === 'function') recalcBetEntryEV();
+  if (typeof updateBetEntryTotal === 'function') updateBetEntryTotal();
+  setTimeout(() => { document.getElementById('bef-Book')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50);
 }
 function copyBaWatchBet(id,btn){
   const r = BA_WATCH_RENDERED_ROWS.find(x => x.id === id) || BA_WATCH_ROWS.find(x => x.id === id);
