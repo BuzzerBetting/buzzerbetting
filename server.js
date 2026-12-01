@@ -359,6 +359,19 @@ app.get('/api/celeb-bfex-ev', (req, res) => {
   }
 });
 
+// GET /api/sharpbetting-picks (2026-12-01) — SharpBetting football value picks (one row per selection x bookmaker),
+// written by oc-scraper's sharpbetting_fetch.py. Feeds the SharpBetting Multis builder (Trixie/Yankee/Lucky 15).
+const SHARPBETTING_PICKS_PATH = require('path').join(__dirname, 'oc-scraper', 'data', 'sharpbetting_picks.json');
+app.get('/api/sharpbetting-picks', (req, res) => {
+  if (!fs.existsSync(SHARPBETTING_PICKS_PATH)) return res.json({ ok: true, updated: null, picks: [] });
+  try {
+    const payload = JSON.parse(fs.readFileSync(SHARPBETTING_PICKS_PATH, 'utf8'));
+    res.json({ ok: true, updated: payload.updated || null, picks: payload.picks || [] });
+  } catch (e) {
+    res.json({ ok: false, error: 'Failed reading sharpbetting_picks.json: ' + e.message });
+  }
+});
+
 // GET /api/darts-bb-ev (2026-11-17) — darts boosts / bet-builder prices (Paddy Power WhatOddsPaddy + Boosts, Betfred
 // Price Boosts) vs BookieBashing's (independent-product) fair, written by oc-scraper's darts_bb_fair_scan.py.
 // source 'bb' rows: BB-only, staff verify. Not posted to Discord (poller only takes bfex/wh/b365 sources).

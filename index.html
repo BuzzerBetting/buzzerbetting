@@ -411,6 +411,11 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <div><div class="cat-title">Ledger</div><div class="cat-desc">Account tracking, live balances and bet entry</div></div>
       <i class="ti ti-arrow-right cat-arr"></i>
     </div>
+    <div class="cat" id="home-card-sharpmulti" style="--accent:var(--purple)" onclick="showSec('sharpmulti')">
+      <div class="cat-ico" style="background:var(--purple-bg);color:var(--purple)"><i class="ti ti-stack-2"></i></div>
+      <div><div class="cat-title">SharpBetting Multis</div><div class="cat-desc">Build Trixies, Yankees and Lucky 15s from SharpBetting's football picks</div></div>
+      <i class="ti ti-arrow-right cat-arr"></i>
+    </div>
     <div class="cat bank-user-only" data-show="flex" id="home-card-payments" style="--accent:var(--green);display:none" onclick="showSec('payments')">
       <div class="cat-ico" style="background:var(--green-bg);color:var(--green)"><i class="ti ti-receipt-2"></i></div>
       <div><div class="cat-title">Payments</div><div class="cat-desc">Log money in and out of your banks and credit cards — quick entry by category</div></div>
@@ -1445,6 +1450,40 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div id="pay-accounts" style="margin-bottom:14px">Loading…</div>
   <div id="pay-form" style="margin-bottom:16px"></div>
   <div class="card card-pad"><div class="lbl" style="margin-bottom:8px">Recent</div><div id="pay-recent">Loading…</div></div>
+</div>
+
+<div id="view-sharpmulti" class="sec">
+  <button class="back" onclick="goHome()"><i class="ti ti-arrow-left"></i> Menu</button>
+  <div class="sec-title">SharpBetting Multis</div>
+  <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into Trixies, Yankees and Lucky 15s at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
+  <div class="card card-pad" style="margin-bottom:12px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end">
+      <div><label class="lbl">Place for</label><select id="sm-user"><option value="assistant">Assistant</option><option value="buzzer">Buzzer</option></select></div>
+      <div><label class="lbl">Multi type</label><select id="sm-type"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
+      <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1"></div>
+      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line"></div>
+      <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
+      <div><label class="lbl">Day</label><select id="sm-day" onchange="smRefreshPool()"><option>All</option><option>Today</option><option>Tomorrow</option></select></div>
+      <div><label class="lbl">Min leg odds</label><input type="number" id="sm-min-odds" value="1.25" step="0.05" oninput="smRefreshPool()"></div>
+      <div><label class="lbl">Max leg odds</label><input type="number" id="sm-max-odds" step="0.05" placeholder="none" oninput="smRefreshPool()"></div>
+      <div><label class="lbl">Max legs shared</label><input type="number" id="sm-max-shared" value="1" min="0" step="1"></div>
+    </div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12.5px;color:var(--text2)">
+      <span class="lbl" style="margin:0">Markets</span>
+      <label><input type="checkbox" class="sm-mkt" value="Match Result" checked onchange="smRefreshPool()"> Match result</label>
+      <label><input type="checkbox" class="sm-mkt" value="BTTS" checked onchange="smRefreshPool()"> BTTS</label>
+      <label><input type="checkbox" class="sm-mkt" value="Goals 1.5" checked onchange="smRefreshPool()"> Goals 1.5</label>
+      <label><input type="checkbox" class="sm-mkt" value="Goals 2.5" checked onchange="smRefreshPool()"> Goals 2.5</label>
+      <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
+      <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
+      <span id="sm-status" style="font-size:12px;color:var(--text3)"></span>
+    </div>
+    <div id="sm-msg" style="font-size:12.5px;margin-top:8px"></div>
+    <div id="sm-summary" style="font-size:12px;color:var(--text2);margin-top:4px"></div>
+  </div>
+  <div id="sm-results"></div>
 </div>
 
 <div id="view-ledger-money" class="sec">
@@ -3397,7 +3436,7 @@ function showSec(name){
   // any legacy showSec() call for them redirects there rather than to a standalone .sec.
   if(name==='oddschecker'||name==='calculated'||name==='ddhh'){openBetAlerts({oddschecker:'oc-ev',calculated:'calc-ev',ddhh:'ddhh'}[name]);return;}
   stopBetAlerts();
-  document.getElementById('view-home').style.display='none';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');document.getElementById('view-'+name).style.display='block';window.scrollTo({top:0,behavior:'smooth'});if(name==='profit'){setTimeout(buildChart,60);loadLiveProfit();}if(name==='tracker')initConnections();if(name==='matches')initMatches();if(name==='freeze')initFreeze();if(name==='bbbettracker')initBbTracker();if(name==='today')initToday();if(name==='bets-combined')initBetsPage();if(name==='monthly')initMonthly();if(name==='monthlyprofit')initMonthlyProfit();if(name==='assistantmonthly')initAssistantMonthly();if(name==='todo')initTodo();if(name==='payments')initPaymentsPage();stopOddscheckerEVRefresh();}
+  document.getElementById('view-home').style.display='none';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');document.getElementById('view-'+name).style.display='block';window.scrollTo({top:0,behavior:'smooth'});if(name==='profit'){setTimeout(buildChart,60);loadLiveProfit();}if(name==='tracker')initConnections();if(name==='matches')initMatches();if(name==='freeze')initFreeze();if(name==='bbbettracker')initBbTracker();if(name==='today')initToday();if(name==='bets-combined')initBetsPage();if(name==='monthly')initMonthly();if(name==='monthlyprofit')initMonthlyProfit();if(name==='assistantmonthly')initAssistantMonthly();if(name==='todo')initTodo();if(name==='payments')initPaymentsPage();if(name==='sharpmulti')initSharpMulti();stopOddscheckerEVRefresh();}
 const TOP_SEC_MAP={bets:'bets-menu',calc:'calc-menu',ledger:'ledger',bettracking:'bettracking',stats:'stats-menu',betalerts:'bet-alerts'};
 function showTopSec(name){if(freezeRoleBlocks(name))return;BA_RETURN_TAB=null;document.getElementById('view-home').style.display='none';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');document.getElementById('view-'+TOP_SEC_MAP[name]).style.display='block';window.scrollTo({top:0,behavior:'smooth'});if(name==='stats')renderStatsMenu();if(name==='calc')loadOddscheckerEV();stopOddscheckerEVRefresh();if(name==='betalerts')initBetAlerts();else stopBetAlerts();}
 // Jump straight to a specific Bet Alerts tab (used by the Calculations menu shortcuts and the
@@ -18615,6 +18654,179 @@ function renderBaWatch(){
     </tr>`;
   }).join('');
 }
+// ==================== SHARPBETTING MULTIS (2026-12-01) ====================
+// Football picks scraped from SharpBetting (oc-scraper/scripts/sharpbetting_fetch.py -> /api/sharpbetting-picks)
+// are the LEG POOL. This page mixes them into Trixies / Yankees / Lucky 15s with flat unit stakes, spreading the
+// legs evenly so no two multiples overlap much. The cards carry no EV/fair, so EV isn't shown - only prices,
+// lines, total stake and the return if everything wins.
+const SM_TYPES = { 'Trixie': { legs: 3, minSize: 2 }, 'Yankee': { legs: 4, minSize: 2 }, 'Lucky 15': { legs: 4, minSize: 1 } };
+let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [];
+
+async function initSharpMulti() {
+  document.getElementById('sm-status').textContent = 'Loading picks…';
+  try {
+    const d = await fetch('/.netlify/functions/sharpbetting-picks').then(r => r.json());
+    SM_PICKS = (d.ok && Array.isArray(d.picks)) ? d.picks : [];
+    SM_UPDATED = d.updated || null;
+  } catch (e) { SM_PICKS = []; SM_UPDATED = null; }
+  const books = [...new Set(SM_PICKS.map(p => p.book))].sort();
+  const sel = document.getElementById('sm-book');
+  const cur = sel.value || 'Paddy Power';
+  sel.innerHTML = '<option value="__best">Best price (any bookie)</option>' + books.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+  sel.value = books.includes(cur) ? cur : (books.includes('Paddy Power') ? 'Paddy Power' : '__best');
+  smRefreshPool();
+}
+
+function smLegPool() {
+  const book = document.getElementById('sm-book').value;
+  const day = document.getElementById('sm-day').value;
+  const mkts = [...document.querySelectorAll('.sm-mkt:checked')].map(c => c.value);
+  const minO = parseFloat(document.getElementById('sm-min-odds').value) || 0;
+  const maxO = parseFloat(document.getElementById('sm-max-odds').value) || Infinity;
+  const now = Date.now() / 1000 + 5 * 60; // nothing kicking off within 5 min
+  const bySel = {};
+  SM_PICKS.forEach(p => {
+    if (p.kickoff <= now) return;
+    if (day !== 'All' && p.day !== day) return;
+    if (!mkts.includes(p.market)) return;
+    if (book !== '__best' && p.book !== book) return;
+    if (p.odds < minO || p.odds > maxO) return;
+    const cur = bySel[p.sel];
+    if (!cur || p.odds > cur.odds) bySel[p.sel] = p;
+  });
+  return Object.values(bySel);
+}
+
+function smRefreshPool() {
+  const pool = smLegPool();
+  const events = new Set(pool.map(p => p.event));
+  const t = SM_UPDATED ? new Date(SM_UPDATED).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'never';
+  document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}`;
+}
+
+// Balanced greedy builder. Each multiple takes the least-used legs first (random tie-break), never two legs from
+// the same fixture, and never more than `maxShared` legs in common with any multiple already built.
+function smBuild(pool, nLegs, count, maxShared) {
+  const usage = {}, evUsage = {}, built = [];
+  pool.forEach(p => { usage[p.sel] = 0; evUsage[p.event] = 0; });
+  const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  for (let k = 0; k < count; k++) {
+    let best = null, bestScore = Infinity;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const order = shuffle(pool.slice()).sort((a, b) => (usage[a.sel] + 0.5 * evUsage[a.event]) - (usage[b.sel] + 0.5 * evUsage[b.event]));
+      const picked = [];
+      for (const p of order) {
+        if (picked.length === nLegs) break;
+        if (picked.some(x => x.event === p.event)) continue;
+        const trial = picked.concat(p);
+        if (built.some(m => m.legs.filter(l => trial.some(t => t.sel === l.sel)).length > maxShared)) continue;
+        picked.push(p);
+      }
+      if (picked.length === nLegs) {
+        const score = picked.reduce((s, p) => s + usage[p.sel] + 0.5 * evUsage[p.event], 0);
+        if (score < bestScore) { bestScore = score; best = picked; }
+      }
+    }
+    if (!best) break;
+    best.forEach(p => { usage[p.sel]++; evUsage[p.event]++; });
+    built.push({ legs: best.sort((a, b) => a.kickoff - b.kickoff) });
+  }
+  return { built, usage };
+}
+
+function smMaxReturn(odds, minSize, unit) {
+  let total = 0;
+  for (let mask = 1; mask < (1 << odds.length); mask++) {
+    let size = 0, prod = 1;
+    odds.forEach((o, i) => { if (mask & (1 << i)) { size++; prod *= o; } });
+    if (size >= minSize) total += prod;
+  }
+  return total * unit;
+}
+function smLines(n, minSize) { let c = 0; for (let mask = 1; mask < (1 << n); mask++) { let s = 0; for (let i = 0; i < n; i++) if (mask & (1 << i)) s++; if (s >= minSize) c++; } return c; }
+
+function smGenerate() {
+  const type = document.getElementById('sm-type').value;
+  const cfg = SM_TYPES[type];
+  const count = Math.max(1, parseInt(document.getElementById('sm-count').value, 10) || 1);
+  const unit = parseFloat(document.getElementById('sm-unit').value) || 0;
+  const maxShared = Math.max(0, parseInt(document.getElementById('sm-max-shared').value, 10));
+  const pool = smLegPool();
+  const out = document.getElementById('sm-results');
+  const msg = document.getElementById('sm-msg');
+  if (!unit) { msg.innerHTML = '<span style="color:var(--red)">Enter a unit stake first.</span>'; return; }
+  if (pool.length < cfg.legs) { msg.innerHTML = `<span style="color:var(--red)">Only ${pool.length} legs in the pool — a ${type} needs ${cfg.legs} from different fixtures.</span>`; out.innerHTML = ''; return; }
+  const { built, usage } = smBuild(pool, cfg.legs, count, isNaN(maxShared) ? 1 : maxShared);
+  SM_BUILT = built.map(m => {
+    const odds = m.legs.map(l => l.odds);
+    return { type, unit, legs: m.legs, lines: smLines(cfg.legs, cfg.minSize), stake: +(unit * smLines(cfg.legs, cfg.minSize)).toFixed(2), maxReturn: smMaxReturn(odds, cfg.minSize, unit) };
+  });
+  const used = Object.values(usage).filter(u => u > 0);
+  const short = built.length < count;
+  msg.innerHTML = short
+    ? `<span style="color:var(--amber)">Built ${built.length} of ${count} — the pool can't make more without breaking the overlap cap (max ${maxShared} shared leg${maxShared === 1 ? '' : 's'}) or reusing a fixture. Widen the pool or raise the cap.</span>`
+    : `Built ${built.length} ${type}${built.length === 1 ? '' : 's'}.`;
+  const totalStake = SM_BUILT.reduce((s, m) => s + m.stake, 0);
+  const spread = used.length ? `${used.length} distinct legs used, each ${Math.min(...used)}–${Math.max(...used)} times` : '';
+  document.getElementById('sm-summary').textContent = built.length ? `${spread} · total stake £${totalStake.toFixed(2)}` : '';
+  smRender();
+}
+
+function smRender() {
+  const out = document.getElementById('sm-results');
+  const fmtT = ts => new Date(ts * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  out.innerHTML = SM_BUILT.map((m, i) => `
+    <div class="card card-pad" style="margin-bottom:10px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+        <div style="font-weight:600">#${i + 1} · ${m.type}</div>
+        <div style="font-size:12px;color:var(--text2)">${m.lines} lines × £${m.unit.toFixed(2)} = <b>£${m.stake.toFixed(2)}</b> · returns £${m.maxReturn.toFixed(2)} if all win</div>
+        <div style="margin-left:auto;white-space:nowrap">
+          <button class="add-btn" onclick="smLog(${i})"><i class="ti ti-plus"></i> Log</button>
+          <button class="add-btn" onclick="smCopy(${i},this)"><i class="ti ti-copy"></i> Copy</button>
+        </div>
+      </div>
+      <table class="dt" style="min-width:0"><tbody>${m.legs.map(l => `<tr>
+        <td style="font-size:12px;color:var(--text3);white-space:nowrap">${fmtT(l.kickoff)}</td>
+        <td style="font-size:12.5px">${escapeHtml(l.match)}</td>
+        <td style="font-weight:500">${escapeHtml(l.selection)}</td>
+        <td class="r" style="font-size:12px;color:var(--text2)">${escapeHtml(l.book)}</td>
+        <td class="r tn" style="font-weight:600;color:var(--green)">${l.odds.toFixed(2)}</td></tr>`).join('')}</tbody></table>
+    </div>`).join('');
+}
+
+function smMultiText(m) {
+  return `${m.type} — £${m.unit.toFixed(2)} unit (${m.lines} lines, £${m.stake.toFixed(2)})\n` + m.legs.map(l => `${l.match}: ${l.selection} @ ${l.odds.toFixed(2)} (${l.book})`).join('\n');
+}
+function smCopy(i, btn) {
+  const m = SM_BUILT[i]; if (!m) return;
+  navigator.clipboard.writeText(smMultiText(m)).then(() => { const o = btn.innerHTML; btn.innerHTML = '<i class="ti ti-check"></i> Copied'; setTimeout(() => btn.innerHTML = o, 1200); });
+}
+
+// "Log" on a built multiple — opens the SharpBetting sheet for the chosen user (Assistant: "SharpBetting",
+// Buzzer: "SharpBetting Buzzer") with the legs, multi type, unit stake and total stake filled in. Account is left
+// for the user, as everywhere else.
+async function smLog(i) {
+  const m = SM_BUILT[i]; if (!m) return;
+  const user = document.getElementById('sm-user').value;
+  const key = user === 'assistant' ? 'SharpBetting' : 'SharpBetting Buzzer';
+  if (typeof CUSTOM_SHEETS_LOADED !== 'undefined' && !CUSTOM_SHEETS_LOADED) await loadCustomSheets();
+  showSec('bets-combined');
+  document.getElementById('bets-user-select').value = user;
+  onBetsUserChange();
+  document.getElementById('bets-type-select').value = key;
+  onBetsTypeChange();
+  toggleBetsAddForm();
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
+  setVal('bef-Bookie', document.getElementById('sm-book').value === '__best' ? '' : document.getElementById('sm-book').value);
+  setVal('bef-Multi_Type', m.type);
+  setVal('bef-Unit_Stake', m.unit.toFixed(2));
+  m.legs.forEach((l, k) => setVal('bef-Bet_' + (k + 1), `${l.match}: ${l.selection} @ ${l.odds.toFixed(2)}`));
+  if (typeof refreshLegAccountDropdowns === 'function') refreshLegAccountDropdowns();
+  const stakeInput = document.querySelector('#bet-entry-legs .leg-stake');
+  if (stakeInput) stakeInput.value = m.stake.toFixed(2);
+  if (typeof updateBetEntryTotal === 'function') updateBetEntryTotal();
+}
+
 // "Log" on a Ones to Watch row (2026-12-01) — for taking an early bet. Goes into the same Ledger >
 // Bets > Buzzer > Goal SOT Methods sheet as Calculated +EV bets, pre-filled the same way (Bookie,
 // Match, Market, Player, Fair odds, Odds); account and stake are left for the user.
