@@ -240,6 +240,8 @@ const BUILDERS = {
         const notes = [];
         // 2026-11-15: thin BFEX market, fair is the lay price with £100+ available — flag it.
         if (b.lowBfex) notes.push(`⚠️ fair = BFEX lay price (thin market, £${Math.round(num(b.matched) || 0)} matched)`);
+        if (b.model) notes.push('🧮 fair = independent Match State model' + (num(b.bfexFair) ? ` (BFEX fair ${num(b.bfexFair)} failed the criteria)` : ''));
+        else if (num(b.modelFair)) notes.push(`model cross-check: ${num(b.modelFair)}`);
         if (b.source === 'wh' && b.whLine) notes.push(`fair = William Hill O/U ${b.whLine.line} (${num(b.whLine.over)}/${num(b.whLine.under)}), Shin de-vig`);
         if (b.source === 'b365' && b.b365Line) notes.push(`fair = Bet365 ${b.b365Line.player ? b.b365Line.player + ' ' : ''}${b.b365Line.market} ${b.b365Line.rung} @ ${num(b.b365Line.odds)}, power de-vig off 0/1+ (${num(b.b365Line.zero)}/${num(b.b365Line.one)})`);
         // 2026-11-16: this price + the other side of the source line locks a profit.
