@@ -2723,11 +2723,11 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div id="ba-panel-sharpmulti" class="ba-panel" style="display:none">
   <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into Trixies, Yankees and Lucky 15s at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
   <div class="card card-pad" style="margin-bottom:12px">
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end">
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 10px;align-items:start">
       <div><label class="lbl">Place for</label><select id="sm-user"><option value="assistant">Assistant</option><option value="buzzer">Buzzer</option></select></div>
       <div><label class="lbl">Multi type</label><select id="sm-type" onchange="smUpdateStake()"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
       <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1" oninput="smUpdateStake()"></div>
-      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:4px;font-size:12px;line-height:1.4"></div></div>
+      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:5px;font-size:12px;white-space:nowrap"></div></div>
       <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
       <div><label class="lbl">Day</label><select id="sm-day" onchange="smRefreshPool()"><option>All</option><option>Today</option><option>Tomorrow</option></select></div>
       <div><label class="lbl">Min leg odds</label><input type="number" id="sm-min-odds" value="1.25" step="0.05" oninput="smRefreshPool()"></div>
@@ -18752,7 +18752,8 @@ function smUpdateStake() {
   const count = Math.max(1, parseInt(document.getElementById('sm-count').value, 10) || 1);
   if (!unit) { el.innerHTML = ''; return; }
   const lines = smLines(cfg.legs, cfg.minSize), per = unit * lines;
-  el.innerHTML = `<div style="color:var(--green);font-weight:600">Total stake £${per.toFixed(2)}</div><div style="color:var(--text3)">${lines} lines per ${type}${count > 1 ? ` · £${(per * count).toFixed(2)} for ${count}` : ''}</div>`;
+  const tot = count > 1 ? ` · £${(per * count).toFixed(2)} for ${count}` : '';
+  el.innerHTML = `<span style="color:var(--green);font-weight:600">Total £${per.toFixed(2)}</span> <span style="color:var(--text3)">(${lines} lines${tot})</span>`;
 }
 
 function smGenerate() {
