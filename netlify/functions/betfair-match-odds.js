@@ -712,7 +712,11 @@ async function matchStateAction(params, appKey, session) {
   const cat = await bfCall('listMarketCatalogue', { filter: { eventIds: [event.id] }, marketProjection: ['RUNNER_DESCRIPTION'], maxResults: 300 }, appKey, session);
   const byName = re => (cat || []).find(m => re.test((m.marketName || '').trim()));
   const teamLine = i => (cat || []).find(m => { const g = /^(.+) Over\/Under 1\.5 Goals$/.exec((m.marketName || '').trim()); return g && fuzzyTeamMatch(parts[i], g[1]); });
-  const mk = { home: teamLine(0), away: teamLine(1), fh: byName(/^First Half Goals 1\.5$/i), cs: byName(/^Correct Score$/i), hts: byName(/^Half Time Score$/i) };
+  // 2026-12-02: markets read off the FULL-TIME grid only (win to nil, win & over, win & BTTS) don't depend on the
+  // 1st-half line or the half-time score grid, so those aren't required (or gated) for them.
+  const ftOnly = ['win-to-nil', 'win-over', 'win-btts'].includes(mkt);
+  const mk = { home: teamLine(0), away: teamLine(1), cs: byName(/^Correct Score$/i) };
+  if (!ftOnly) { mk.fh = byName(/^First Half Goals 1\.5$/i); mk.hts = byName(/^Half Time Score$/i); }
   const ovrFor = i => ovr.find(o => fuzzyTeamMatch(o.name, parts[i]));
   const ovrSide = { home: ovrFor(0), away: ovrFor(1) };
   const missing = Object.entries(mk).filter(([k, v]) => !v && !(ovrSide[k])).map(([k]) => k);
@@ -730,7 +734,8 @@ async function matchStateAction(params, appKey, session) {
     return out;
   };
   const overQ = m => { const q = quote(m, n => /^over/i.test(n.trim()) ? 'over' : null); return q && q.over; };
-  const lines = { home: mk.home ? overQ(mk.home) : null, away: mk.away ? overQ(mk.away) : null, fh: overQ(mk.fh) };
+  const lines = { home: mk.home ? overQ(mk.home) : null, away: mk.away ? overQ(mk.away) : null };
+  if (!ftOnly) lines.fh = overQ(mk.fh);
   for (const [k, q] of Object.entries(lines)) {
     if (ovrSide[k]) continue;  // team line supplied by the caller (bet365 devig) — Betfair's own is not used
     if (!q || !q.back || !q.lay) return fail(`${k} Over 1.5 not quoted both sides`, { startTime: event.openDate });
@@ -756,9 +761,9 @@ async function matchStateAction(params, appKey, session) {
     return { obs, worst };
   };
   const full = gridObs(mk.cs, MS_KEY_FULL, 'Correct Score'); if (full.error) return fail(full.error, { startTime: event.openDate });
-  const half = gridObs(mk.hts, MS_KEY_HALF, 'Half Time Score'); if (half.error) return fail(half.error, { startTime: event.openDate });
+  const half = ftOnly ? { obs: {}, worst: 0 } : gridObs(mk.hts, MS_KEY_HALF, 'Half Time Score'); if (half.error) return fail(half.error, { startTime: event.openDate });
   const teamIn = k => ovrSide[k] ? { line: ovrSide[k].line, odds: ovrSide[k].odds } : { line: 1.5, odds: lines[k].back };
-  const r = MS_MODEL.run({ home: teamIn('home'), away: teamIn('away'), firstHalf: { line: 1.5, odds: (lines.fh.back + lines.fh.lay) / 2 }, fullScore: full.obs, halfScore: half.obs }, { sheetFaithful: true });
+  const r = MS_MODEL.run({ home: teamIn('home'), away: teamIn('away'), firstHalf: ftOnly ? { line: 1.5, odds: 2.5 } : { line: 1.5, odds: (lines.fh.back + lines.fh.lay) / 2 }, fullScore: full.obs, halfScore: half.obs }, { sheetFaithful: true });
   const side = teamIsHome ? 'home' : 'away';
   let fair = null;
   if (mkt === 'both-halves') fair = r.winBothHalves[side];
@@ -768,7 +773,7 @@ async function matchStateAction(params, appKey, session) {
   else if (mkt === 'win-to-nil') fair = r.winToNil[side];  // 2026-12-02: team wins and opponent doesn't score, off the model grid
   else return fail('unknown mkt ' + mkt);
   if (!fair || !isFinite(fair)) return fail('model returned no fair');
-  const worstSpread = Math.max(ovrSide.home ? 0 : lines.home.spread, ovrSide.away ? 0 : lines.away.spread, lines.fh.spread, full.worst, half.worst);
+  const worstSpread = Math.max(ovrSide.home ? 0 : lines.home.spread, ovrSide.away ? 0 : lines.away.spread, ftOnly ? 0 : lines.fh.spread, full.worst, half.worst);
   const usedB365 = !!(ovrSide.home || ovrSide.away);
   return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, startTime: event.openDate, eventName: event.name, fair, confidence: (!usedB365 && worstSpread <= 0.04) ? 'green' : 'yellow', teamLineSource: { home: ovrSide.home ? 'b365' : 'bfex', away: ovrSide.away ? 'b365' : 'bfex' },
     worstSpread, xg: r.xg, lineSpreads: { home: lines.home && lines.home.spread, away: lines.away && lines.away.spread, firstHalf: lines.fh.spread }, cellsUsed: { full: Object.keys(full.obs).length, half: Object.keys(half.obs).length } }) };
