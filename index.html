@@ -2741,7 +2741,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <label><input type="checkbox" class="sm-mkt" value="Goals 2.5" checked onchange="smRefreshPool()"> Goals 2.5</label>
       <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
       <span style="border-left:1px solid var(--border);padding-left:12px"><label title="SharpBetting marks some prices red (its own top-bet flag) and the rest teal. Ticked = only red prices are used."><input type="checkbox" id="sm-top" checked onchange="smRefreshPool()"> <span style="color:#db1222;font-weight:600">Red</span> (top) bets only</label></span>
-      <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Drops any leg whose bookie price is lower than the best price you can BACK the same selection at on Betfair Exchange. Legs with no BFEX match are kept."><input type="checkbox" id="sm-bfex" checked onchange="smRefreshPool()"> Hide legs backable higher on BFEX</label></span>
+      <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Drops a leg when the best price you can BACK the same selection at on Betfair Exchange is more than 5% higher than the bookie price AND has at least £20 available. Prices within 5%, thinner BFEX prices and legs with no BFEX match are kept."><input type="checkbox" id="sm-bfex" checked onchange="smRefreshPool()"> Hide legs backable &gt;5% higher on BFEX (£20+)</label></span>
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
       <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
@@ -18678,6 +18678,9 @@ const SM_TYPES = {
   'Heinz': { legs: 6, minSize: 2 }, 'Lucky 63': { legs: 6, minSize: 1 },
   'Super Heinz': { legs: 7, minSize: 2 }, 'Lucky 127': { legs: 7, minSize: 1 }
 };
+// 2026-12-02 (user): a leg is only dropped when BFEX's back price is MORE THAN 5% above the bookie's AND has at least
+// £20 available at that price; a price within 5%, or one with under £20 behind it, is kept.
+const SM_BF_TOLERANCE = 0.05, SM_BF_MIN_SIZE = 20;
 let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [], SM_BF_DROPPED = new Set(), SM_TOP_DROPPED = 0;
 
 async function initSharpMulti() {
@@ -18781,7 +18784,7 @@ function smLegPool() {
     if (book !== '__best' && p.book !== book) return;
     if (p.odds < minO || p.odds > maxO) return;
     if (onlyTop && !p.top) { SM_TOP_DROPPED++; return; }
-    if (hideBf && p.bfBack && p.bfBack > p.odds) { SM_BF_DROPPED.add(p.sel + "|" + p.book); return; }
+    if (hideBf && p.bfBack && p.bfBack > p.odds * (1 + SM_BF_TOLERANCE) && (p.bfBackSize || 0) >= SM_BF_MIN_SIZE) { SM_BF_DROPPED.add(p.sel + "|" + p.book); return; }
     const cur = bySel[p.sel];
     if (!cur || p.odds > cur.odds) bySel[p.sel] = p;
   });
