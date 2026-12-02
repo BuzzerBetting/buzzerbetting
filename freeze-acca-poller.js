@@ -11,6 +11,7 @@
 // server's own PATCH /bets/:id/settle (a freeze-leg loss does not — the token may have covered it).
 
 const db = require('./ledger-db');
+const { fotmobHeaders } = require('./fotmob-xmas');
 
 const TICK_MS = 15 * 60 * 1000;
 const FIRST_RUN_DELAY_MS = 60 * 1000;
@@ -47,7 +48,7 @@ function londonYmd(iso) {
 // every finished match FotMob knows about for a London date
 async function fotmobFinished(yyyymmdd) {
   const url = `https://www.fotmob.com/api/data/matches?date=${yyyymmdd}&timezone=Europe%2FLondon&ccode3=GBR&includeNextDayLateNight=true`;
-  const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept': 'application/json', 'Referer': 'https://www.fotmob.com/' } });
+  const r = await fetch(url, { headers: fotmobHeaders(url) });
   if (!r.ok) throw new Error('FotMob HTTP ' + r.status);
   const raw = await r.json();
   const out = [];

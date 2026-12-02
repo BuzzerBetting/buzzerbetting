@@ -1,3 +1,4 @@
+const { fotmobHeaders } = require('../../fotmob-xmas');
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Content-Type': 'application/json'
@@ -17,7 +18,7 @@ exports.handler = async (event) => {
 
   try {
     const url = `https://www.fotmob.com/api/data/matchDetails?matchId=${matchId}`;
-    const res = await fetch(url, { headers: FOTMOB_HEADERS });
+    const res = await fetch(url, { headers: fotmobHeaders(url) });
     if (!res.ok) throw new Error(`FotMob returned HTTP ${res.status}`);
 
     const data = await res.json();

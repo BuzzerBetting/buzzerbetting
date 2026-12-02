@@ -1,3 +1,4 @@
+const { fotmobHeaders } = require('../../fotmob-xmas');
 // Last-resort default — used only if the DO server's league list can't be fetched (down,
 // misconfigured LEDGER_API_KEY, etc.), so Today's Matches degrades gracefully instead of
 // showing nothing. Under normal operation the live list always comes from the DB via
@@ -58,11 +59,7 @@ exports.handler = async (event) => {
     const PRIMARY_IDS = await fetchLeagueIds();
     const url = `https://www.fotmob.com/api/data/matches?date=${date}&timezone=Europe%2FLondon&ccode3=GBR&includeNextDayLateNight=true`;
     const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'application/json',
-        'Referer': 'https://www.fotmob.com/'
-      }
+      headers: fotmobHeaders(url)
     });
 
     if (!res.ok) throw new Error(`FotMob returned HTTP ${res.status}`);

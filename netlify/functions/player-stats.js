@@ -1,3 +1,4 @@
+const { fotmobHeaders } = require('../../fotmob-xmas');
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Content-Type': 'application/json'
@@ -31,7 +32,7 @@ exports.handler = async (event) => {
       SEASON_IDS.map(async (seasonId) => {
         const season = parseInt(seasonId.split('-')[0]);
         const url = `https://www.fotmob.com/api/data/playerStats?playerId=${playerId}&seasonId=${seasonId}&isFirstSeason=false`;
-        const res = await fetch(url, { headers: FOTMOB_HEADERS });
+        const res = await fetch(url, { headers: fotmobHeaders(url) });
         if (!res.ok) return null;
         const data = await res.json();
         const shots = data?.shotmap || [];
@@ -125,7 +126,7 @@ async function careerTotals(playerId) {
   const ids = SEASON_IDS.filter(id => CAREER_SEASONS.includes(parseInt(id.split('-')[0])));
   const results = await Promise.allSettled(ids.map(async (seasonId) => {
     const url = `https://www.fotmob.com/api/data/playerStats?playerId=${playerId}&seasonId=${seasonId}&isFirstSeason=false`;
-    const res = await fetch(url, { headers: FOTMOB_HEADERS });
+    const res = await fetch(url, { headers: fotmobHeaders(url) });
     if (!res.ok) return null;
     const data = await res.json();
     const vals = {};
@@ -233,8 +234,8 @@ async function last5Games(playerId) {
     const seasonIds = [];
     for (let s = 0; s <= 1; s++) for (let c = 0; c <= 10; c++) seasonIds.push(`${s}-${c}`);
     const [pd, ...sm] = await Promise.all([
-      fetch(`https://www.fotmob.com/api/data/playerData?id=${playerId}`, { headers: FOTMOB_HEADERS }).then(r => r.ok ? r.json() : null).catch(() => null),
-      ...seasonIds.map(id => fetch(`https://www.fotmob.com/api/data/playerStats?playerId=${playerId}&seasonId=${id}&isFirstSeason=false`, { headers: FOTMOB_HEADERS })
+      fetch(`https://www.fotmob.com/api/data/playerData?id=${playerId}`, { headers: fotmobHeaders(`/api/data/playerData?id=${playerId}`) }).then(r => r.ok ? r.json() : null).catch(() => null),
+      ...seasonIds.map(id => fetch(`https://www.fotmob.com/api/data/playerStats?playerId=${playerId}&seasonId=${id}&isFirstSeason=false`, { headers: fotmobHeaders(`/api/data/playerStats?playerId=${playerId}&seasonId=${id}&isFirstSeason=false`) })
         .then(r => r.ok ? r.json() : null).catch(() => null)),
     ]);
     const recent = ((pd && pd.recentMatches) || [])

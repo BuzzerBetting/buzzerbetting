@@ -8,7 +8,8 @@
 // (e.g. in your PM2 ecosystem file or a .env loaded via dotenv).
 // Every request must include header:  x-ledger-key: <LEDGER_API_KEY>
 
-const express = require('express');
+const express = require('express');
+const { fotmobHeaders } = require('./fotmob-xmas');
 const router = express.Router();
 const crypto = require('crypto');
 const fs = require('fs');
@@ -3061,7 +3062,7 @@ async function mpGetLineup(matchId) {
   if (hit && Date.now() - hit.at < 150000) return hit.lineup;
   let lineup = null;
   try {
-    const r = await fetch(`https://www.fotmob.com/api/data/matchDetails?matchId=${matchId}`, { headers: _mpFotmobHdrs });
+    const r = await fetch(`https://www.fotmob.com/api/data/matchDetails?matchId=${matchId}`, { headers: fotmobHeaders(`/api/data/matchDetails?matchId=${matchId}`) });
     if (r.ok) { const d = await r.json(); lineup = d && d.content && d.content.lineup || null; }
   } catch (e) { /* leave null */ }
   _mpLineupCache.set(String(matchId), { at: Date.now(), lineup });
