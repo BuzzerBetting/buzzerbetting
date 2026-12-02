@@ -2745,8 +2745,10 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
       <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
+      <button class="add-btn" onclick="smStakeAdviceToggle()" title="Unit stake for every multi type that costs the same in total as your usual Yankee"><i class="ti ti-coin-pound"></i> Stake advice</button>
       <span id="sm-status" style="font-size:12px;color:var(--text3)"></span>
     </div>
+    <div id="sm-stake-advice" style="display:none;margin-top:12px;border:1px solid var(--border);border-radius:10px;padding:12px 14px"></div>
     <div id="sm-msg" style="font-size:12.5px;margin-top:8px"></div>
     <div id="sm-summary" style="font-size:12px;color:var(--text2);margin-top:4px"></div>
   </div>
@@ -18763,6 +18765,45 @@ function smTypePick(t) {
   document.getElementById('sm-type').value = t;
   document.getElementById('sm-type-menu').style.display = 'none';
   smTypeSyncDesc(); smUpdateStake();
+}
+
+// ---- Stake advice (2026-12-02, user): the unit stake for each multi type that costs the SAME TOTAL as the reference
+// bet (default a 5 pound Yankee = 11 lines = 55 pounds). Click a row to use that type and unit stake in the builder. ----
+const SM_REF_TYPE = 'Yankee';
+function smStakeAdviceToggle() {
+  const el = document.getElementById('sm-stake-advice'); if (!el) return;
+  if (el.style.display === 'none') { el.style.display = 'block'; smStakeAdviceRender(); } else el.style.display = 'none';
+}
+function smStakeAdviceRender() {
+  const el = document.getElementById('sm-stake-advice'); if (!el) return;
+  const prev = document.getElementById('sm-ref-unit');
+  const refUnit = prev ? (parseFloat(prev.value) || 0) : 5;
+  const refLines = smLines(SM_TYPES[SM_REF_TYPE].legs, SM_TYPES[SM_REF_TYPE].minSize);
+  const budget = refUnit * refLines;
+  const money = v => '£' + v.toFixed(2);
+  const rows = SM_TYPE_GROUPS.map(([g, items]) =>
+    '<tr><td colspan="5" style="padding:8px 0 3px;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3)">' + g + '</td></tr>' +
+    items.map(t => {
+      const cfg = SM_TYPES[t], lines = smLines(cfg.legs, cfg.minSize);
+      const unit = Math.max(0.01, Math.round(budget / lines * 100) / 100), total = unit * lines;
+      const isRef = t === SM_REF_TYPE;
+      return '<tr class="sm-adv-row" data-t="' + t + '" data-u="' + unit.toFixed(2) + '" onclick="smStakeAdviceUse(this.dataset.t, this.dataset.u)" title="Use ' + t + ' at ' + money(unit) + ' per line" style="cursor:pointer' + (isRef ? ';font-weight:600' : '') + '">' +
+        '<td style="padding:4px 0">' + t + '</td><td class="r" style="color:var(--text3)">' + cfg.legs + ' sel · ' + lines + ' line' + (lines === 1 ? '' : 's') + '</td>' +
+        '<td class="r" style="font-weight:600;color:var(--green)">' + money(unit) + '</td><td class="r" style="color:var(--text2)">' + money(total) + '</td></tr>';
+    }).join('')).join('');
+  el.innerHTML =
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:13px">' +
+      '<b>Stake advice</b><span style="color:var(--text2)">equal to a</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:4px">£<input type="number" id="sm-ref-unit" value="' + (refUnit || '') + '" step="0.5" min="0" style="width:70px" oninput="smStakeAdviceRender()"></span>' +
+      '<span style="color:var(--text2)">' + SM_REF_TYPE + ' (' + refLines + ' lines = ' + money(budget) + ' total)</span></div>' +
+    '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="font-size:11px;color:var(--text3)"><th style="text-align:left;font-weight:400">Type</th><th class="r" style="font-weight:400">Size</th><th class="r" style="font-weight:400">Unit stake</th><th class="r" style="font-weight:400">Total</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div style="margin-top:8px;font-size:11.5px;color:var(--text3)">Same total outlay each time, rounded to the nearest penny per line (so totals can differ by a few pence). Straight accumulators put the whole amount on one line: all selections must win. Click a row to use it.</div>';
+  const inp = document.getElementById('sm-ref-unit'); // keep focus while typing
+  if (prev && document.activeElement === prev) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+}
+function smStakeAdviceUse(type, unit) {
+  document.getElementById('sm-unit').value = unit;
+  smTypePick(type);
 }
 
 function smLegPool() {
