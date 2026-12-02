@@ -8,7 +8,7 @@
 // (e.g. in your PM2 ecosystem file or a .env loaded via dotenv).
 // Every request must include header:  x-ledger-key: <LEDGER_API_KEY>
 
-const express = require('express');
+const express = require('express');
 const { fotmobHeaders } = require('./fotmob-xmas');
 const router = express.Router();
 const crypto = require('crypto');
@@ -2554,6 +2554,26 @@ router.get('/custom-sheets', (req, res) => {
   try {
     const rows = db.prepare(`SELECT * FROM custom_sheets ORDER BY created_at`).all();
     res.json({ ok: true, sheets: rows.map(r => ({ ...r, columns: JSON.parse(r.columns) })) });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+
+// GET /api/ledger/sharp-placed (2026-12-02) — every leg already logged on EITHER SharpBetting sheet (Assistant's
+// "SharpBetting" and Buzzer's "SharpBetting Buzzer") in the last 4 days, so the multiples builder can skip selections
+// that are already in a placed slip. Deliberately legs only (no stakes/accounts): Staff may call it even though they
+// can't read the Buzzer sheet itself. Leg text is "<Match>: <Selection> @ <odds>"; the odds are stripped here.
+router.get('/sharp-placed', (req, res) => {
+  try {
+    const rows = db.prepare(`SELECT id, bet_type, date, fields FROM bets
+                             WHERE bet_type IN ('SharpBetting', 'SharpBetting Buzzer') AND date(date) >= date('now', '-4 days')`).all();
+    const legs = [];
+    for (const r of rows) {
+      let f = {}; try { f = JSON.parse(r.fields || '{}'); } catch (_) {}
+      for (let i = 1; i <= 7; i++) {
+        const t = String(f['Bet ' + i] || '').replace(/\s*@\s*[\d.]+\s*$/, '').trim();
+        if (t) legs.push({ leg: t, sheet: r.bet_type, betId: r.id });
+      }
+    }
+    res.json({ ok: true, legs });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
 

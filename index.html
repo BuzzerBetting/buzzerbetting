@@ -2742,6 +2742,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
       <span style="border-left:1px solid var(--border);padding-left:12px"><label title="SharpBetting marks some prices red (its own top-bet flag) and the rest teal. Ticked = only red prices are used."><input type="checkbox" id="sm-top" checked onchange="smRefreshPool()"> <span style="color:#db1222;font-weight:600">Red</span> (top) bets only</label></span>
       <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Drops a leg when the best price you can BACK the same selection at on Betfair Exchange is more than 5% higher than the bookie price AND has at least £20 available. Prices within 5%, thinner BFEX prices and legs with no BFEX match are kept."><input type="checkbox" id="sm-bfex" checked onchange="smRefreshPool()"> Hide legs backable &gt;5% higher on BFEX (£20+)</label></span>
+      <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Reads the SharpBetting sheets for BOTH Buzzer and Assistant (last 4 days) and leaves out any selection that is already in a logged slip, so a new Generate only uses selections not yet placed."><input type="checkbox" id="sm-placed" checked onchange="smRefreshPool()"> Skip selections already placed (Buzzer + Assistant)</label></span>
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
       <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
@@ -18689,6 +18690,16 @@ const SM_TYPES = {
 // £20 available at that price; a price within 5%, or one with under £20 behind it, is kept.
 const SM_BF_TOLERANCE = 0.05, SM_BF_MIN_SIZE = 20;
 let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [], SM_BF_DROPPED = new Set(), SM_TOP_DROPPED = 0;
+// 2026-12-02: legs already logged on either SharpBetting sheet (key = normalised "match: selection"), so Generate can skip them.
+let SM_PLACED = new Set(), SM_PLACED_DROPPED = 0, SM_PLACED_OK = false;
+const smNorm = t => String(t || '').toLowerCase().replace(/\s*@\s*[\d.]+\s*$/, '').replace(/\s+/g, ' ').trim();
+async function smLoadPlaced() {
+  try {
+    const d = await ledgerApi('sharp-placed');
+    SM_PLACED = new Set((d && d.ok ? d.legs : []).map(l => smNorm(l.leg)));
+    SM_PLACED_OK = !!(d && d.ok);
+  } catch (e) { SM_PLACED_OK = false; }   // fail open: if the ledger can't be read nothing is excluded (and the status line says so)
+}
 
 async function initSharpMulti() {
   document.getElementById('sm-status').textContent = 'Loading picks…';
@@ -18703,6 +18714,7 @@ async function initSharpMulti() {
   sel.innerHTML = '<option value="__best">Best price (any bookie)</option>' + books.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
   sel.value = books.includes(cur) ? cur : (books.includes('Paddy Power') ? 'Paddy Power' : '__best');
   smTypeBuild();
+  await smLoadPlaced();
   smRefreshPool();
   smUpdateStake();
 }
@@ -18853,7 +18865,8 @@ function smOptimalAssign(pool, sizes) {
   }
   return best;
 }
-function smOptimal() {
+async function smOptimal() {
+  await smLoadPlaced();   // pick up anything logged since the last Generate
   const unit = parseFloat(document.getElementById('sm-unit').value) || 0;
   const pool = smLegPool();
   const msg = document.getElementById('sm-msg'), out = document.getElementById('sm-results');
@@ -18888,6 +18901,8 @@ function smLegPool() {
   const onlyTop = !!(document.getElementById("sm-top") || {}).checked;
   SM_TOP_DROPPED = 0;
   SM_BF_DROPPED = new Set();
+  SM_PLACED_DROPPED = 0;
+  const skipPlaced = !!(document.getElementById('sm-placed') || {}).checked;
   SM_PICKS.forEach(p => {
     if (p.kickoff <= now) return;
     if (day !== 'All' && p.day !== day) return;
@@ -18895,6 +18910,7 @@ function smLegPool() {
     if (book !== '__best' && p.book !== book) return;
     if (p.odds < minO || p.odds > maxO) return;
     if (onlyTop && !p.top) { SM_TOP_DROPPED++; return; }
+    if (skipPlaced && SM_PLACED.has(smNorm(p.match + ': ' + p.selection))) { SM_PLACED_DROPPED++; return; }
     if (hideBf && p.bfBack && p.bfBack > p.odds * (1 + SM_BF_TOLERANCE) && (p.bfBackSize || 0) >= SM_BF_MIN_SIZE) { SM_BF_DROPPED.add(p.sel + "|" + p.book); return; }
     const cur = bySel[p.sel];
     if (!cur || p.odds > cur.odds) bySel[p.sel] = p;
@@ -18909,8 +18925,9 @@ function smRefreshPool() {
   if (typeof baSetCount === 'function') baSetCount('sharpmulti', pool.length);
   const bfN = SM_PICKS.filter(p => p.bfBack).length;
   const bfTxt = document.getElementById('sm-bfex')?.checked ? ` · ${SM_BF_DROPPED.size} price${SM_BF_DROPPED.size === 1 ? '' : 's'} dropped (BFEX back is higher; ${bfN} of ${SM_PICKS.length} picks have a BFEX price, the rest are kept)` : '';
+  const placedTxt = document.getElementById('sm-placed')?.checked ? (SM_PLACED_OK ? ` · ${SM_PLACED_DROPPED} already placed (left out)` : ' · could not read placed bets, nothing excluded') : '';
   const topTxt = document.getElementById('sm-top')?.checked ? ` · ${SM_TOP_DROPPED} teal price${SM_TOP_DROPPED === 1 ? '' : 's'} dropped` : '';
-  document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}${topTxt}${bfTxt}`;
+  document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}${topTxt}${bfTxt}${placedTxt}`;
 }
 
 // Balanced greedy builder. Each multiple takes the least-used legs first (random tie-break), never two legs from
@@ -18966,7 +18983,8 @@ function smUpdateStake() {
   el.innerHTML = `<span style="color:var(--green);font-weight:600">Total £${per.toFixed(2)}</span> <span style="color:var(--text3)">(${lines} lines${tot})</span>`;
 }
 
-function smGenerate() {
+async function smGenerate() {
+  await smLoadPlaced();
   const type = document.getElementById('sm-type').value;
   const cfg = SM_TYPES[type];
   const count = Math.max(1, parseInt(document.getElementById('sm-count').value, 10) || 1);
