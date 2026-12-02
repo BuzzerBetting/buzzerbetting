@@ -19029,9 +19029,18 @@ async function smLog(i) {
   const key = user === 'assistant' ? 'SharpBetting' : 'SharpBetting Buzzer';
   if (typeof CUSTOM_SHEETS_LOADED !== 'undefined' && !CUSTOM_SHEETS_LOADED) await loadCustomSheets();
   showSec('bets-combined');
+  // 2026-12-02 (Assistant's Log button half-worked): for the Assistant (staff) the bets page, once its custom sheets load,
+  // calls onBetsUserChange() itself, which wipes the bet-type dropdown and hides the form - after a synchronous setup here
+  // has already run. Let the page finish its own start-up first, then pick the user and sheet.
+  await new Promise(r => setTimeout(r, 120));
   document.getElementById('bets-user-select').value = user;
   onBetsUserChange();
   document.getElementById('bets-type-select').value = key;
+  if (document.getElementById('bets-type-select').value !== key) { // sheet list not there yet: load it, then try again
+    await loadCustomSheets();
+    onBetsUserChange();
+    document.getElementById('bets-type-select').value = key;
+  }
   onBetsTypeChange();
   toggleBetsAddForm();
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
