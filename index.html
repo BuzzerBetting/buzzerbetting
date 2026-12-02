@@ -2740,6 +2740,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <label><input type="checkbox" class="sm-mkt" value="Goals 1.5" checked onchange="smRefreshPool()"> Goals 1.5</label>
       <label><input type="checkbox" class="sm-mkt" value="Goals 2.5" checked onchange="smRefreshPool()"> Goals 2.5</label>
       <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
+      <span style="border-left:1px solid var(--border);padding-left:12px"><label title="SharpBetting marks some prices red (its own top-bet flag) and the rest teal. Ticked = only red prices are used."><input type="checkbox" id="sm-top" checked onchange="smRefreshPool()"> <span style="color:#db1222;font-weight:600">Red</span> (top) bets only</label></span>
       <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Drops any leg whose bookie price is lower than the best price you can BACK the same selection at on Betfair Exchange. Legs with no BFEX match are kept."><input type="checkbox" id="sm-bfex" checked onchange="smRefreshPool()"> Hide legs backable higher on BFEX</label></span>
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
@@ -18670,7 +18671,7 @@ const SM_TYPES = {
   'Heinz': { legs: 6, minSize: 2 }, 'Lucky 63': { legs: 6, minSize: 1 },
   'Super Heinz': { legs: 7, minSize: 2 }, 'Lucky 127': { legs: 7, minSize: 1 }
 };
-let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [], SM_BF_DROPPED = new Set();
+let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [], SM_BF_DROPPED = new Set(), SM_TOP_DROPPED = 0;
 
 async function initSharpMulti() {
   document.getElementById('sm-status').textContent = 'Loading picks…';
@@ -18763,6 +18764,8 @@ function smLegPool() {
   const now = Date.now() / 1000 + 5 * 60; // nothing kicking off within 5 min
   const bySel = {};
   const hideBf = !!(document.getElementById("sm-bfex") || {}).checked;
+  const onlyTop = !!(document.getElementById("sm-top") || {}).checked;
+  SM_TOP_DROPPED = 0;
   SM_BF_DROPPED = new Set();
   SM_PICKS.forEach(p => {
     if (p.kickoff <= now) return;
@@ -18770,6 +18773,7 @@ function smLegPool() {
     if (!mkts.includes(p.market)) return;
     if (book !== '__best' && p.book !== book) return;
     if (p.odds < minO || p.odds > maxO) return;
+    if (onlyTop && !p.top) { SM_TOP_DROPPED++; return; }
     if (hideBf && p.bfBack && p.bfBack > p.odds) { SM_BF_DROPPED.add(p.sel + "|" + p.book); return; }
     const cur = bySel[p.sel];
     if (!cur || p.odds > cur.odds) bySel[p.sel] = p;
@@ -18784,7 +18788,8 @@ function smRefreshPool() {
   if (typeof baSetCount === 'function') baSetCount('sharpmulti', pool.length);
   const bfN = SM_PICKS.filter(p => p.bfBack).length;
   const bfTxt = document.getElementById('sm-bfex')?.checked ? ` · ${SM_BF_DROPPED.size} price${SM_BF_DROPPED.size === 1 ? '' : 's'} dropped (BFEX back is higher; ${bfN} of ${SM_PICKS.length} picks have a BFEX price, the rest are kept)` : '';
-  document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}${bfTxt}`;
+  const topTxt = document.getElementById('sm-top')?.checked ? ` · ${SM_TOP_DROPPED} teal price${SM_TOP_DROPPED === 1 ? '' : 's'} dropped` : '';
+  document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}${topTxt}${bfTxt}`;
 }
 
 // Balanced greedy builder. Each multiple takes the least-used legs first (random tie-break), never two legs from
@@ -18883,7 +18888,7 @@ function smRender() {
       <table class="dt" style="min-width:0"><tbody>${m.legs.map(l => `<tr>
         <td style="font-size:12px;color:var(--text3);white-space:nowrap">${fmtT(l.kickoff)}</td>
         <td style="font-size:12.5px">${escapeHtml(l.match)}</td>
-        <td style="font-weight:500">${escapeHtml(l.selection)}</td>
+        <td style="font-weight:500"><span title="${l.top ? 'Red on SharpBetting (top bet)' : 'Teal on SharpBetting (not flagged top)'}" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:${l.top ? '#db1222' : '#1a9e9e'}"></span>${escapeHtml(l.selection)}</td>
         <td class="r" style="font-size:12px;color:var(--text2)">${escapeHtml(l.book)}</td>
         <td class="r tn" style="font-weight:600;color:var(--green)">${l.odds.toFixed(2)}</td></tr>`).join('')}</tbody></table>
     </div>`).join('');
