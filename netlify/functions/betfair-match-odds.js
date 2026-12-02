@@ -126,7 +126,7 @@ async function bfCall(method, params, appKey, session) {
 function norm(n) {
   return (n || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()
-    .replace(/\butd\b/g, 'united');
+    .replace(/\butd\b/g, 'united').replace(/\bnottm\b/g, 'nottingham'); // 2026-12-02: Betfair writes "Nottm Forest"
 }
 function editDistanceAtMostOne(a, b) {
   if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
@@ -151,8 +151,11 @@ function fuzzyTeamMatch(a, b) {
   if (na === nb || nb.includes(na) || na.includes(nb)) return true;
   if (editDistanceAtMostOne(na, nb)) return true;
   const wa = na.split(' '), wb = nb.split(' ');
-  const [shorter, longer] = wa.length <= wb.length ? [wa, nb] : [wb, na];
-  return shorter.filter(w => w.length > 1).every(w => longer.includes(w));
+  // 2026-12-02: test BOTH directions. With equal word counts only one was tried, so "Manchester United"
+  // never matched Betfair's "Man Utd" ("manchester" is not in "man united", but "man" is in
+  // "manchester united") - Man City / Man Utd boosts failed to find their markets.
+  const covers = (words, other) => { const w = words.filter(x => x.length > 1); return w.length > 0 && w.every(x => other.includes(x)); };
+  return covers(wa, nb) || covers(wb, na);
 }
 const TEAM_SEARCH_ALIASES = {
   'manchester united': 'Man Utd', 'manchester city': 'Man City',
