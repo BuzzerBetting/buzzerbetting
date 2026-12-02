@@ -750,7 +750,9 @@ async function matchStateAction(params, appKey, session) {
     let pick = null;
     for (const ln of ['1.5', ...alt]) {
       const q = ln === '1.5' ? q15 : (tl[k][ln] ? overQ(tl[k][ln]) : null);
-      if (q && q.back && q.lay && q.spread <= MS_LINE_SPREAD_MAX) { pick = { q, ln: parseFloat(ln) }; break; }
+      // user 2026-12-02: 1.5 is always preferred (BB agrees with it) - used whenever quoted both sides, however wide;
+      // 0.5 / 2.5 only if 1.5 isn't quoted both sides, and then only when tight.
+      if (q && q.back && q.lay && (ln === '1.5' || q.spread <= MS_LINE_SPREAD_MAX)) { pick = { q, ln: parseFloat(ln) }; break; }
     }
     lines[k] = pick ? pick.q : q15;   // none tight -> fall through to the 1.5 error below
     lineUsed[k] = pick ? pick.ln : 1.5;
@@ -759,7 +761,7 @@ async function matchStateAction(params, appKey, session) {
   for (const [k, q] of Object.entries(lines)) {
     if (ovrSide[k]) continue;  // team line supplied by the caller (bet365 devig) — Betfair's own is not used
     if (!q || !q.back || !q.lay) return fail(`${k} Over 1.5 not quoted both sides`, { startTime: event.openDate });
-    if (q.spread > MS_LINE_SPREAD_MAX) return fail(`${k} Over 1.5 spread too wide (${(q.spread * 100).toFixed(1)}%)`, { startTime: event.openDate });
+    if (k === "fh" && q.spread > MS_LINE_SPREAD_MAX) return fail(`${k} Over 1.5 spread too wide (${(q.spread * 100).toFixed(1)}%)`, { startTime: event.openDate });
   }
   // A cell counts when quoted both sides and lay/back-1 <= 10% (<= 20% for long prices, 15+, where a few ticks are a big
   // ratio but little probability). A KEY scoreline that carries real mass (price <= 15) must be tight, else the grid is
