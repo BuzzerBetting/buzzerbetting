@@ -2546,7 +2546,7 @@ router.patch('/bets/:id/casino-balance', (req, res) => {
 // ================== CUSTOM SHEETS (user-defined bet trackers) ==================
 const CUSTOM_SHEET_COLUMN_TYPES = [
   'Date', 'Result', 'Account ID', 'Bookie', 'Bet Type', 'Bet Description',
-  'Bet 1', 'Bet 2', 'Bet 3', 'Bet 4', 'Bet 5', 'Bet 6',
+  'Bet 1', 'Bet 2', 'Bet 3', 'Bet 4', 'Bet 5', 'Bet 6', 'Bet 7',
   'Back Odds', 'Fair Odds', 'Stake', 'Winnings', 'EV', 'P/L', 'Custom'
 ];
 

@@ -2719,12 +2719,12 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     <div class="note"><i class="ti ti-info-circle"></i> A bookmaker GROUP's own price that's at least 50% above the next-best group in the same market's ladder, with 5+ independent bookie groups quoting it (same-platform books like Star Sports/PricedUp/AKBets count as one) — a raw ladder disagreement, not a fair-odds judgement. Also listed (blue "vs BB" badge): any price 15%+ above the BookieBashing fair, whatever the gap to the next-best group. The two tickboxes on the left filter by which rule a row came in on. A <i class="ti ti-clock-exclamation" style="color:var(--amber)"></i> icon means that specific price hasn't moved in a while (could just mean nothing's changed, or could mean it's not really live) — worth a manual check before backing it either way.</div>
   </div>
 
-  <!-- SharpBetting Multis (2026-12-01): Trixie/Yankee/Lucky 15 builder over SharpBetting's football picks -->
+  <!-- SharpBetting Multis (2026-12-01): multiples builder (2-7 selections) over SharpBetting's football picks -->
   <div id="ba-panel-sharpmulti" class="ba-panel" style="display:none">
-  <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into Trixies, Yankees and Lucky 15s at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
+  <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into accumulators and full-cover multiples (Trixie up to Super Heinz / Lucky 127, plus straight doubles to 7-folds) at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
   <div class="card card-pad" style="margin-bottom:12px">
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 10px;align-items:start">
-      <div><label class="lbl">Multi type</label><select id="sm-type" onchange="smUpdateStake()"><option>Trixie</option><option selected>Yankee</option><option>Lucky 15</option></select></div>
+      <div><label class="lbl">Multi type</label><select id="sm-type" onchange="smUpdateStake()"><optgroup label="Full cover (doubles up)"><option>Trixie</option><option selected>Yankee</option><option>Canadian</option><option>Heinz</option><option>Super Heinz</option></optgroup><optgroup label="Full cover with singles"><option>Patent</option><option>Lucky 15</option><option>Lucky 31</option><option>Lucky 63</option><option>Lucky 127</option></optgroup><optgroup label="Straight accumulator (1 line)"><option>Double</option><option>Treble</option><option>4-Fold</option><option>5-Fold</option><option>6-Fold</option><option>7-Fold</option></optgroup></select></div>
       <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1" oninput="smUpdateStake()"></div>
       <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:5px;font-size:12px;white-space:nowrap"></div></div>
       <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
@@ -8903,7 +8903,7 @@ async function submitQuickBetBatch() {
 // ================== CUSTOM SHEETS (user-defined bet trackers) ==================
 const NEW_SHEET_COLUMN_TYPES = [
   'Date', 'Result', 'Account ID', 'Bookie', 'Bet Type', 'Bet Description',
-  'Bet 1', 'Bet 2', 'Bet 3', 'Bet 4', 'Bet 5', 'Bet 6',
+  'Bet 1', 'Bet 2', 'Bet 3', 'Bet 4', 'Bet 5', 'Bet 6', 'Bet 7',
   'Back Odds', 'Fair Odds', 'Stake', 'Winnings', 'EV', 'P/L', 'Custom'
 ];
 let CUSTOM_SHEETS_LOADED = false;
@@ -8924,7 +8924,7 @@ function buildConfigFromColumns(columns) {
     if (c.type === 'Bookie') { cfg.bookie = true; cfg.bookieFieldKey = 'Bookie'; }
     else if (c.type === 'Bet Type') { cfg.hasBetKind = true; }
     else if (c.type === 'Bet Description') { cfg.fields.push({ key: 'Bet Description', label: 'Bet description', type: 'text' }); }
-    else if (/^Bet [1-6]$/.test(c.type)) { cfg.fields.push({ key: c.type, label: c.type, type: 'text' }); }
+    else if (/^Bet [1-7]$/.test(c.type)) { cfg.fields.push({ key: c.type, label: c.type, type: 'text' }); }
     else if (c.type === 'Custom' && c.isDropdown) { cfg.fields.push({ key: c.label, label: c.label, type: 'select', options: c.options||[] }); }
     else if (c.type === 'Custom') { cfg.fields.push({ key: c.label, label: c.label, type: 'text' }); }
     else if (c.type === 'Back Odds' && !hasFair) { cfg.fields.push({ key: 'Odds', label: 'Odds', type: 'number' }); }
@@ -18657,7 +18657,18 @@ function renderBaWatch(){
 // are the LEG POOL. This page mixes them into Trixies / Yankees / Lucky 15s with flat unit stakes, spreading the
 // legs evenly so no two multiples overlap much. The cards carry no EV/fair, so EV isn't shown - only prices,
 // lines, total stake and the return if everything wins.
-const SM_TYPES = { 'Trixie': { legs: 3, minSize: 2 }, 'Yankee': { legs: 4, minSize: 2 }, 'Lucky 15': { legs: 4, minSize: 1 } };
+// legs = selections, minSize = smallest bet in the cover (1 = includes singles, n = a single accumulator line).
+// Lines = every combination of at least minSize selections: Trixie 4, Patent 7, Yankee 11, Lucky 15 15, Canadian 26,
+// Lucky 31 31, Heinz 57, Lucky 63 63, Super Heinz 120, Lucky 127 127.
+const SM_TYPES = {
+  'Double': { legs: 2, minSize: 2 }, 'Treble': { legs: 3, minSize: 3 }, '4-Fold': { legs: 4, minSize: 4 },
+  '5-Fold': { legs: 5, minSize: 5 }, '6-Fold': { legs: 6, minSize: 6 }, '7-Fold': { legs: 7, minSize: 7 },
+  'Trixie': { legs: 3, minSize: 2 }, 'Patent': { legs: 3, minSize: 1 },
+  'Yankee': { legs: 4, minSize: 2 }, 'Lucky 15': { legs: 4, minSize: 1 },
+  'Canadian': { legs: 5, minSize: 2 }, 'Lucky 31': { legs: 5, minSize: 1 },
+  'Heinz': { legs: 6, minSize: 2 }, 'Lucky 63': { legs: 6, minSize: 1 },
+  'Super Heinz': { legs: 7, minSize: 2 }, 'Lucky 127': { legs: 7, minSize: 1 }
+};
 let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [];
 
 async function initSharpMulti() {
@@ -18777,7 +18788,7 @@ function smGenerate() {
   const short = built.length < count;
   msg.innerHTML = short
     ? `<span style="color:var(--amber)">Built ${built.length} of ${count} — the pool can't make more without breaking the overlap cap (max ${maxShared} shared leg${maxShared === 1 ? '' : 's'}) or reusing a fixture. Widen the pool or raise the cap.</span>`
-    : `Built ${built.length} ${type}${built.length === 1 ? '' : 's'}.`;
+    : `Built ${built.length} ${type}${built.length === 1 ? '' : (/z$/.test(type) ? 'es' : 's')}.`;
   const totalStake = SM_BUILT.reduce((s, m) => s + m.stake, 0);
   const spread = used.length ? `${used.length} distinct legs used, each ${Math.min(...used)}–${Math.max(...used)} times` : '';
   document.getElementById('sm-summary').textContent = built.length ? `${spread} · total stake £${totalStake.toFixed(2)}` : '';
