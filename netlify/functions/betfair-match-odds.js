@@ -765,6 +765,7 @@ async function matchStateAction(params, appKey, session) {
   else if (mkt === 'either-half') fair = r.winEitherHalf[side];
   else if (mkt === 'win-over') fair = MS_MODEL.resultAndOver(r.grid, side, parseFloat(line));
   else if (mkt === 'win-btts') fair = MS_MODEL.resultAndBtts(r.grid, side);
+  else if (mkt === 'win-to-nil') fair = r.winToNil[side];  // 2026-12-02: team wins and opponent doesn't score, off the model grid
   else return fail('unknown mkt ' + mkt);
   if (!fair || !isFinite(fair)) return fail('model returned no fair');
   const worstSpread = Math.max(ovrSide.home ? 0 : lines.home.spread, ovrSide.away ? 0 : lines.away.spread, lines.fh.spread, full.worst, half.worst);
