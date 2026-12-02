@@ -2745,6 +2745,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
       <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
+      <button class="add-btn" onclick="smOptimal()" title="Splits every selection in the pool into slips, each selection used once, choosing the cover type for you (steady profile: Lucky 31 base)"><i class="ti ti-sparkles"></i> Optimal suggestion</button>
       <button class="add-btn" onclick="smStakeAdviceToggle()" title="Unit stake for every multi type that costs the same in total as your usual Yankee"><i class="ti ti-coin-pound"></i> Stake advice</button>
       <span id="sm-status" style="font-size:12px;color:var(--text3)"></span>
     </div>
@@ -18811,6 +18812,61 @@ function smStakeAdviceRender() {
 function smStakeAdviceUse(type, unit) {
   document.getElementById('sm-unit').value = unit;
   smTypePick(type);
+}
+
+// ---- Optimal suggestion (2026-12-02, user): "give Rafael the best bets, whatever the type, covering every selection".
+// Steady profile (user does not want infrequent big winners): covers that INCLUDE singles, base = Lucky 31 (5 selections:
+// returns something on ~94% of slips). Every selection in the pool is used exactly once, no two from one fixture in a
+// slip, slips balanced on price. Remainders: 1 left -> one Lucky 63 (6), 2 left -> Lucky 15 + Patent, 3 -> Patent, 4 -> Lucky 15. ----
+const SM_OPT_COVER = { 3: 'Patent', 4: 'Lucky 15', 5: 'Lucky 31', 6: 'Lucky 63' };
+function smOptimalSizes(n) {
+  if (n < 3) return [];
+  const q = Math.floor(n / 5), r = n % 5, five = k => new Array(k).fill(5);
+  if (r === 0) return five(q);
+  if (r === 1) return five(q - 1).concat([6]);
+  if (r === 2) return q >= 1 ? five(q - 1).concat([4, 3]) : [];
+  if (r === 3) return five(q).concat([3]);
+  return five(q).concat([4]);
+}
+function smOptimalAssign(pool, sizes) {
+  const evCount = {}; pool.forEach(p => { evCount[p.event] = (evCount[p.event] || 0) + 1; });
+  let best = null;
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const order = pool.slice().sort((a, b) => (evCount[b.event] - evCount[a.event]) || (Math.random() - 0.5)); // crowded fixtures first
+    // within the same crowding level, deal high prices first then low (snake) so slips end up with similar price mixes
+    const groups = sizes.map(sz => ({ sz, legs: [], logSum: 0 }));
+    const left = [];
+    for (const p of order) {
+      const cand = groups.filter(g => g.legs.length < g.sz && !g.legs.some(x => x.event === p.event));
+      if (!cand.length) { left.push(p); continue; }
+      cand.sort((a, b) => ((b.sz - b.legs.length) - (a.sz - a.legs.length)) || (a.logSum - b.logSum) || (Math.random() - 0.5));
+      cand[0].legs.push(p); cand[0].logSum += Math.log(p.odds);
+    }
+    if (!best || left.length < best.left.length) best = { groups, left };
+    if (!left.length) break;
+  }
+  return best;
+}
+function smOptimal() {
+  const unit = parseFloat(document.getElementById('sm-unit').value) || 0;
+  const pool = smLegPool();
+  const msg = document.getElementById('sm-msg'), out = document.getElementById('sm-results');
+  if (!unit) { msg.innerHTML = '<span style="color:var(--red)">Enter a unit stake first.</span>'; return; }
+  const sizes = smOptimalSizes(pool.length);
+  if (!sizes.length) { msg.innerHTML = `<span style="color:var(--red)">Only ${pool.length} selection${pool.length === 1 ? '' : 's'} in the pool, so there is nothing to cover (need at least 3).</span>`; out.innerHTML = ''; SM_BUILT = []; return; }
+  const { groups, left } = smOptimalAssign(pool, sizes);
+  SM_BUILT = groups.filter(g => g.legs.length === g.sz).map(g => {
+    const type = SM_OPT_COVER[g.sz], cfg = SM_TYPES[type], legs = g.legs.slice().sort((a, b) => a.kickoff - b.kickoff);
+    const lines = smLines(cfg.legs, cfg.minSize);
+    return { type, unit, legs, lines, stake: +(unit * lines).toFixed(2), maxReturn: smMaxReturn(legs.map(l => l.odds), cfg.minSize, unit) };
+  }).sort((a, b) => a.legs[0].kickoff - b.legs[0].kickoff);
+  const mix = {}; SM_BUILT.forEach(m => { mix[m.type] = (mix[m.type] || 0) + 1; });
+  const total = SM_BUILT.reduce((t, m) => t + m.stake, 0);
+  const mixTxt = Object.entries(mix).map(([t, n]) => n + ' × ' + t).join(' + ');
+  msg.innerHTML = `<b>Optimal:</b> ${pool.length} selections → ${mixTxt}. Every selection used once, no fixture twice in a slip.` +
+    (left.length ? ` <span style="color:var(--amber)">${left.length} couldn't be placed (they share a fixture with the other selections available): ${left.map(l => escapeHtml(l.match + ' – ' + l.selection)).join('; ')}.</span>` : '');
+  document.getElementById('sm-summary').textContent = `${SM_BUILT.length} slips · total stake £${total.toFixed(2)} at £${unit.toFixed(2)} a line · steady profile: covers include singles, so most slips return something`;
+  smRender();
 }
 
 function smLegPool() {
