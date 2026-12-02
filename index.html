@@ -2740,6 +2740,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <label><input type="checkbox" class="sm-mkt" value="Goals 1.5" checked onchange="smRefreshPool()"> Goals 1.5</label>
       <label><input type="checkbox" class="sm-mkt" value="Goals 2.5" checked onchange="smRefreshPool()"> Goals 2.5</label>
       <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
+      <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Drops any leg whose bookie price is lower than the best price you can BACK the same selection at on Betfair Exchange. Legs with no BFEX match are kept."><input type="checkbox" id="sm-bfex" checked onchange="smRefreshPool()"> Hide legs backable higher on BFEX</label></span>
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
       <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
@@ -18669,7 +18670,7 @@ const SM_TYPES = {
   'Heinz': { legs: 6, minSize: 2 }, 'Lucky 63': { legs: 6, minSize: 1 },
   'Super Heinz': { legs: 7, minSize: 2 }, 'Lucky 127': { legs: 7, minSize: 1 }
 };
-let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [];
+let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [], SM_BF_DROPPED = new Set();
 
 async function initSharpMulti() {
   document.getElementById('sm-status').textContent = 'Loading picks…';
@@ -18695,12 +18696,15 @@ function smLegPool() {
   const maxO = parseFloat(document.getElementById('sm-max-odds').value) || Infinity;
   const now = Date.now() / 1000 + 5 * 60; // nothing kicking off within 5 min
   const bySel = {};
+  const hideBf = !!(document.getElementById("sm-bfex") || {}).checked;
+  SM_BF_DROPPED = new Set();
   SM_PICKS.forEach(p => {
     if (p.kickoff <= now) return;
     if (day !== 'All' && p.day !== day) return;
     if (!mkts.includes(p.market)) return;
     if (book !== '__best' && p.book !== book) return;
     if (p.odds < minO || p.odds > maxO) return;
+    if (hideBf && p.bfBack && p.bfBack > p.odds) { SM_BF_DROPPED.add(p.sel + "|" + p.book); return; }
     const cur = bySel[p.sel];
     if (!cur || p.odds > cur.odds) bySel[p.sel] = p;
   });
@@ -18712,7 +18716,9 @@ function smRefreshPool() {
   const events = new Set(pool.map(p => p.event));
   const t = SM_UPDATED ? new Date(SM_UPDATED).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'never';
   if (typeof baSetCount === 'function') baSetCount('sharpmulti', pool.length);
-  document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}`;
+  const bfN = SM_PICKS.filter(p => p.bfBack).length;
+  const bfTxt = document.getElementById('sm-bfex')?.checked ? ` · ${SM_BF_DROPPED.size} price${SM_BF_DROPPED.size === 1 ? '' : 's'} dropped (BFEX back is higher; ${bfN} of ${SM_PICKS.length} picks have a BFEX price, the rest are kept)` : '';
+  document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}${bfTxt}`;
 }
 
 // Balanced greedy builder. Each multiple takes the least-used legs first (random tie-break), never two legs from
