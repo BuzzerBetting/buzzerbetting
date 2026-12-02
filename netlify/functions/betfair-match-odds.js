@@ -811,6 +811,8 @@ async function matchStateAction(params, appKey, session) {
     else if (mkt === 'team-over') p = sumG((h, a) => tgW(h, a) > lineN);
     else if (mkt === 'team-1h-over') p = sumH((h, a) => tgW(h, a) > lineN);
     else if (mkt === 'btts-1h') p = sumH((h, a) => h > 0 && a > 0);
+    else if (mkt === 'fh-over') { if (lineN !== 1.5) return fail('fh-over only supports 1.5'); p = 2 / (lines.fh.back + lines.fh.lay); }   // match 1st-half goals Over 1.5 = Betfair's own market mid
+    else if (mkt === 'fh-result') { const f = String(params.res) === 'draw' ? r.firstHalfResult.draw : r.firstHalfResult[side]; p = f ? 1 / f : null; }
     else if (mkt === 'ht-handicap') p = sumH((h, a) => tg(h, a) - og(h, a) >= 2);   // -1 handicap at HT: must lead by 2+
     else if (mkt === 'score-both-halves') {
       const p1 = sumH((h, a) => tg(h, a) > 0);
