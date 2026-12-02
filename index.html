@@ -7375,7 +7375,7 @@ async function openBtLegReassignModal(legId, bookie, currentAccountId) {
   document.getElementById('bt-reassign-modal-overlay').style.display = 'flex';
   try {
     const d = await ledgerApi('accounts?excludeClosed=1');
-    const accounts = ((d.ok && d.accounts) ? d.accounts : []).filter(a => a.bookie === bookie && a.id !== currentAccountId);
+    const accounts = btSortAccountsForPicker(((d.ok && d.accounts) ? d.accounts : []).filter(a => a.bookie === bookie && a.id !== currentAccountId));
     sel.innerHTML = accounts.length
       ? '<option value="">Select the correct account…</option>' + accounts.map(a=>`<option value="${a.id}">${escapeHtml(a.account_id||a.profile)}</option>`).join('')
       : '<option value="">No other live accounts on this bookie</option>';
