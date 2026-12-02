@@ -2724,7 +2724,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">Mixes SharpBetting's football picks into accumulators and full-cover multiples (Trixie up to Super Heinz / Lucky 127, plus straight doubles to 7-folds) at a flat unit stake. Each multiple uses a different spread of legs: never two from one fixture, and a cap on how many legs any two multiples share.</div>
   <div class="card card-pad" style="margin-bottom:12px">
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 10px;align-items:start">
-      <div><label class="lbl">Multi type</label><select id="sm-type" onchange="smUpdateStake()"><optgroup label="Full cover (doubles up)"><option>Trixie</option><option selected>Yankee</option><option>Canadian</option><option>Heinz</option><option>Super Heinz</option></optgroup><optgroup label="Full cover with singles"><option>Patent</option><option>Lucky 15</option><option>Lucky 31</option><option>Lucky 63</option><option>Lucky 127</option></optgroup><optgroup label="Straight accumulator (1 line)"><option>Double</option><option>Treble</option><option>4-Fold</option><option>5-Fold</option><option>6-Fold</option><option>7-Fold</option></optgroup></select></div>
+      <div><label class="lbl">Multi type</label><div id="sm-type-wrap" style="position:relative"><input type="hidden" id="sm-type" value="Yankee"><button type="button" id="sm-type-btn" onclick="smTypeToggle(event)" style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:inherit;font:inherit;cursor:pointer"><span id="sm-type-label">Yankee</span><i class="ti ti-chevron-down"></i></button><div id="sm-type-menu" style="display:none;position:absolute;z-index:60;top:100%;left:0;margin-top:4px;min-width:430px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);overflow:hidden"></div><div id="sm-type-desc" style="margin-top:5px;font-size:11.5px;color:var(--text3);line-height:1.35;max-width:260px"></div></div></div>
       <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1" oninput="smUpdateStake()"></div>
       <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:5px;font-size:12px;white-space:nowrap"></div></div>
       <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
@@ -18684,8 +18684,62 @@ async function initSharpMulti() {
   const cur = sel.value || 'Paddy Power';
   sel.innerHTML = '<option value="__best">Best price (any bookie)</option>' + books.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
   sel.value = books.includes(cur) ? cur : (books.includes('Paddy Power') ? 'Paddy Power' : '__best');
+  smTypeBuild();
   smRefreshPool();
   smUpdateStake();
+}
+
+// ---- Multi type dropdown with a hover breakdown of what each type contains (2026-12-02) ----
+const SM_TYPE_GROUPS = [
+  ['Full cover (doubles up)', ['Trixie', 'Yankee', 'Canadian', 'Heinz', 'Super Heinz']],
+  ['Full cover with singles', ['Patent', 'Lucky 15', 'Lucky 31', 'Lucky 63', 'Lucky 127']],
+  ['Straight accumulator (1 line)', ['Double', 'Treble', '4-Fold', '5-Fold', '6-Fold', '7-Fold']]
+];
+function smChoose(n, k) { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return Math.round(r); }
+function smTypeDesc(name) {
+  const cfg = SM_TYPES[name]; if (!cfg) return '';
+  const n = cfg.legs, label = { 1: 'single', 2: 'double', 3: 'treble' };
+  const nm = (k, c) => { const b = label[k] || (k + '-fold'); return c + ' ' + b + (c === 1 ? '' : 's'); };
+  const parts = []; let lines = 0;
+  for (let k = cfg.minSize; k <= n; k++) { const c = smChoose(n, k); lines += c; parts.push(nm(k, c)); }
+  if (cfg.minSize === n) {
+  const nmAcc = n === 2 ? 'double' : n === 3 ? 'treble' : n + '-fold accumulator';
+  return { head: n + ' selections, 1 bet', body: 'One ' + nmAcc + '. All ' + n + ' must win; one loser loses the lot.' };
+  }
+  const tail = cfg.minSize === 1 ? 'Pays out even if only some selections win, including a single winner.' : 'Needs at least 2 winners to return anything (no singles).';
+  return { head: n + ' selections, ' + lines + ' bets', body: parts.join(' + ') + '. ' + tail };
+}
+function smTypeBuild() {
+  const menu = document.getElementById('sm-type-menu'); if (!menu || menu.dataset.built) return;
+  menu.dataset.built = '1';
+  const list = SM_TYPE_GROUPS.map(([g, items]) =>
+    '<div style="padding:7px 12px 3px;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3)">' + g + '</div>' +
+    items.map(t => '<div class="sm-type-item" data-t="' + t + '" onmouseenter="smTypeHover(this.dataset.t)" onclick="smTypePick(this.dataset.t)" style="padding:6px 12px;cursor:pointer;font-size:13px">' + t + '</div>').join('')
+  ).join('');
+  menu.innerHTML = '<div style="display:flex"><div style="flex:0 0 170px;padding:4px 0;max-height:360px;overflow:auto;border-right:1px solid var(--border)">' + list + '</div><div id="sm-type-tip" style="flex:1;padding:12px 14px;font-size:12.5px;line-height:1.45"></div></div>';
+  menu.querySelectorAll('.sm-type-item').forEach(el => { el.onmouseover = () => { el.style.background = 'var(--surface2)'; }; el.onmouseout = () => { el.style.background = ''; }; });
+  document.addEventListener('click', e => { if (!e.target.closest('#sm-type-wrap')) menu.style.display = 'none'; });
+  smTypeHover(document.getElementById('sm-type').value);
+  smTypeSyncDesc();
+}
+function smTypeHover(t) {
+  const d = smTypeDesc(t), tip = document.getElementById('sm-type-tip'); if (!tip || !d) return;
+  tip.innerHTML = '<div style="font-weight:600;margin-bottom:2px">' + t + '</div><div style="color:var(--green);font-size:12px;margin-bottom:6px">' + d.head + '</div><div style="color:var(--text2)">' + d.body + '</div>';
+}
+function smTypeSyncDesc() {
+  const t = document.getElementById('sm-type').value, d = smTypeDesc(t);
+  document.getElementById('sm-type-label').textContent = t;
+  const el = document.getElementById('sm-type-desc'); if (el && d) el.textContent = d.head + ' · ' + d.body.split('. ')[0] + '.';
+}
+function smTypeToggle(e) {
+  e.stopPropagation(); smTypeBuild();
+  const m = document.getElementById('sm-type-menu'); m.style.display = m.style.display === 'none' ? 'block' : 'none';
+  if (m.style.display === 'block') smTypeHover(document.getElementById('sm-type').value);
+}
+function smTypePick(t) {
+  document.getElementById('sm-type').value = t;
+  document.getElementById('sm-type-menu').style.display = 'none';
+  smTypeSyncDesc(); smUpdateStake();
 }
 
 function smLegPool() {
