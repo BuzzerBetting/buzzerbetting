@@ -758,6 +758,8 @@ async function matchStateAction(params, appKey, session) {
     for (const k of keyCells) {
       if (obs[k]) { if ((q[k].back + q[k].lay) / 2 <= 15) worst = Math.max(worst, q[k].spread); continue; }
       const c = q && q[k]; const px = c ? (c.back || c.lay) : null;
+      // 2026-12-02 (user): a key cell quoted both sides but wide is used at its back/lay mid instead of rejecting the grid
+      if (c && c.back && c.lay && px <= 15) { obs[k] = (c.back + c.lay) / 2; worst = Math.max(worst, c.spread); continue; }
       if (px && px <= 15) return { error: `${label} ${k} not quoted tightly` };
       if (!px) return { error: `${label} ${k} not quoted` };
     }
