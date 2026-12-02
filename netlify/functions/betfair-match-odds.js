@@ -776,7 +776,7 @@ async function matchStateAction(params, appKey, session) {
   const worstSpread = Math.max(ovrSide.home ? 0 : lines.home.spread, ovrSide.away ? 0 : lines.away.spread, ftOnly ? 0 : lines.fh.spread, full.worst, half.worst);
   const usedB365 = !!(ovrSide.home || ovrSide.away);
   return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, startTime: event.openDate, eventName: event.name, fair, confidence: (!usedB365 && worstSpread <= 0.04) ? 'green' : 'yellow', teamLineSource: { home: ovrSide.home ? 'b365' : 'bfex', away: ovrSide.away ? 'b365' : 'bfex' },
-    worstSpread, xg: r.xg, lineSpreads: { home: lines.home && lines.home.spread, away: lines.away && lines.away.spread, firstHalf: lines.fh.spread }, cellsUsed: { full: Object.keys(full.obs).length, half: Object.keys(half.obs).length } }) };
+    worstSpread, xg: r.xg, lineSpreads: { home: lines.home && lines.home.spread, away: lines.away && lines.away.spread, firstHalf: lines.fh && lines.fh.spread }, cellsUsed: { full: Object.keys(full.obs).length, half: Object.keys(half.obs).length } }) };
 }
 
 async function runAction(action, params, appKey, session) {
