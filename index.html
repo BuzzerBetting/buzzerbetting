@@ -19042,7 +19042,9 @@ async function smLog(i) {
     onBetsTypeChange();
     toggleBetsAddForm();
     const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
-    setVal('bef-Bookie', document.getElementById('sm-book').value === '__best' ? '' : document.getElementById('sm-book').value);
+    const books = [...new Set(m.legs.map(l => l.book))];  // the bookmaker field is bef-Book; in any-bookie mode use it only if every leg is at the same one
+    const selBook = document.getElementById('sm-book').value;
+    setVal('bef-Book', selBook !== '__best' ? selBook : (books.length === 1 ? books[0] : ''));
     setVal('bef-Multi_Type', m.type);
     setVal('bef-Unit_Stake', m.unit.toFixed(2));
     m.legs.forEach((l, k) => setVal('bef-Bet_' + (k + 1), `${l.match}: ${l.selection} @ ${l.odds.toFixed(2)}`));
