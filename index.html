@@ -9412,6 +9412,13 @@ async function openBtAddAccountModal(betId, currentOdds, fairs, isEachWay, booki
   }
 }
 
+// 2026-12-02 (user: accounts appeared in a random order): Add account dropdowns list by bookie, then by the account ID
+// shown in the label, in natural order (C9 before C10), instead of the API's bookie/profile order.
+function btSortAccountsForPicker(list) {
+  const cmp = (x, y) => String(x || '').localeCompare(String(y || ''), undefined, { numeric: true, sensitivity: 'base' });
+  return list.slice().sort((a, b) => cmp(a.bookie, b.bookie) || cmp(a.account_id || a.profile, b.account_id || b.profile));
+}
+
 function btAddAccRowHtml(i, bookie) {
   return `<div data-row="${i}" style="border:.5px solid var(--border);border-radius:var(--radius);padding:12px;margin-bottom:12px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -9463,9 +9470,9 @@ function filterBtAddAccountAccounts(i) {
   if (!btAddAccState.allAccounts.length) return; // still loading — the load re-runs this
   const bookieText = input.value.trim().toLowerCase();
   const prev = sel.value;
-  const matches = bookieText
+  const matches = btSortAccountsForPicker(bookieText
     ? btAddAccState.allAccounts.filter(a => (a.bookie||'').toLowerCase().includes(bookieText))
-    : btAddAccState.allAccounts;
+    : btAddAccState.allAccounts);
   sel.innerHTML = matches.length
     ? '<option value="">Select account…</option>' + matches.map(a=>`<option value="${a.id}">${escapeHtml(a.account_id||a.profile)} (${escapeHtml(a.bookie)})</option>`).join('')
     : `<option value="">${bookieText?'No accounts on that bookie':'No live accounts'}</option>`;
@@ -9555,9 +9562,9 @@ function filterBtAddAccountBackLayAccounts() {
   if (!btAddAccBlState) return;
   const bookieText = document.getElementById('bt-addacc-bl-bookie').value.trim().toLowerCase();
   const sel = document.getElementById('bt-addacc-bl-account');
-  const matches = bookieText
+  const matches = btSortAccountsForPicker(bookieText
     ? btAddAccBlState.allAccounts.filter(a => (a.bookie||'').toLowerCase().includes(bookieText))
-    : btAddAccBlState.allAccounts;
+    : btAddAccBlState.allAccounts);
   sel.innerHTML = matches.length
     ? '<option value="">Select account…</option>' + matches.map(a=>`<option value="${a.id}">${a.account_id||a.profile} (${a.bookie})</option>`).join('')
     : `<option value="">${bookieText?'No accounts on that bookie':'No live accounts'}</option>`;
