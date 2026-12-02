@@ -2726,7 +2726,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 10px;align-items:start">
       <div><label class="lbl">Multi type</label><div id="sm-type-wrap" style="position:relative"><input type="hidden" id="sm-type" value="Yankee"><button type="button" id="sm-type-btn" onclick="smTypeToggle(event)" style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:inherit;font:inherit;cursor:pointer"><span id="sm-type-label">Yankee</span><i class="ti ti-chevron-down"></i></button><div id="sm-type-menu" style="display:none;position:fixed;z-index:9999;width:min(430px,calc(100vw - 16px));background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);overflow:hidden"></div><div id="sm-type-desc" style="margin-top:5px;font-size:11.5px;color:var(--text3);line-height:1.35;max-width:260px"></div></div></div>
       <div><label class="lbl">How many</label><input type="number" id="sm-count" value="5" min="1" step="1" oninput="smUpdateStake()"></div>
-      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:5px;font-size:12px;white-space:nowrap"></div></div>
+      <div><label class="lbl">Unit stake £</label><input type="number" id="sm-unit" value="3" step="0.01" min="0" placeholder="per line" oninput="smUpdateStake()"><div id="sm-total-stake" style="margin-top:5px;font-size:12px;white-space:nowrap"></div></div>
       <div><label class="lbl">Bookmaker</label><select id="sm-book" onchange="smRefreshPool()"></select></div>
       <div><label class="lbl">Day</label><select id="sm-day" onchange="smRefreshPool()"><option>All</option><option>Today</option><option>Tomorrow</option></select></div>
       <div><label class="lbl">Min leg odds</label><input type="number" id="sm-min-odds" value="1.25" step="0.05" oninput="smRefreshPool()"></div>
@@ -18770,36 +18770,43 @@ function smTypePick(t) {
 // ---- Stake advice (2026-12-02, user): the unit stake for each multi type that costs the SAME TOTAL as the reference
 // bet (default a 5 pound Yankee = 11 lines = 55 pounds). Click a row to use that type and unit stake in the builder. ----
 const SM_REF_TYPE = 'Yankee';
+let SM_ADV_MODE = 'line';       // 'line' = same pounds on every line (default, 3 pounds), 'total' = same total outlay as a reference Yankee
+let SM_ADV_LINE = 3, SM_ADV_REF = 5;
 function smStakeAdviceToggle() {
   const el = document.getElementById('sm-stake-advice'); if (!el) return;
   if (el.style.display === 'none') { el.style.display = 'block'; smStakeAdviceRender(); } else el.style.display = 'none';
 }
+function smStakeAdviceMode(m) { SM_ADV_MODE = m; smStakeAdviceRender(); }
 function smStakeAdviceRender() {
   const el = document.getElementById('sm-stake-advice'); if (!el) return;
-  const prev = document.getElementById('sm-ref-unit');
-  const refUnit = prev ? (parseFloat(prev.value) || 0) : 5;
+  const lineIn = document.getElementById('sm-adv-line'), refIn = document.getElementById('sm-ref-unit');
+  if (lineIn) SM_ADV_LINE = parseFloat(lineIn.value) || 0;
+  if (refIn) SM_ADV_REF = parseFloat(refIn.value) || 0;
   const refLines = smLines(SM_TYPES[SM_REF_TYPE].legs, SM_TYPES[SM_REF_TYPE].minSize);
-  const budget = refUnit * refLines;
+  const budget = SM_ADV_REF * refLines;
   const money = v => '£' + v.toFixed(2);
+  const byLine = SM_ADV_MODE === 'line';
   const rows = SM_TYPE_GROUPS.map(([g, items]) =>
-    '<tr><td colspan="5" style="padding:8px 0 3px;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3)">' + g + '</td></tr>' +
+    '<tr><td colspan="4" style="padding:8px 0 3px;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3)">' + g + '</td></tr>' +
     items.map(t => {
       const cfg = SM_TYPES[t], lines = smLines(cfg.legs, cfg.minSize);
-      const unit = Math.max(0.01, Math.round(budget / lines * 100) / 100), total = unit * lines;
-      const isRef = t === SM_REF_TYPE;
-      return '<tr class="sm-adv-row" data-t="' + t + '" data-u="' + unit.toFixed(2) + '" onclick="smStakeAdviceUse(this.dataset.t, this.dataset.u)" title="Use ' + t + ' at ' + money(unit) + ' per line" style="cursor:pointer' + (isRef ? ';font-weight:600' : '') + '">' +
+      const unit = byLine ? SM_ADV_LINE : Math.max(0.01, Math.round(budget / lines * 100) / 100), total = unit * lines;
+      return '<tr data-t="' + t + '" data-u="' + unit.toFixed(2) + '" onclick="smStakeAdviceUse(this.dataset.t, this.dataset.u)" title="Use ' + t + ' at ' + money(unit) + ' per line" style="cursor:pointer">' +
         '<td style="padding:4px 0">' + t + '</td><td class="r" style="color:var(--text3)">' + cfg.legs + ' sel · ' + lines + ' line' + (lines === 1 ? '' : 's') + '</td>' +
         '<td class="r" style="font-weight:600;color:var(--green)">' + money(unit) + '</td><td class="r" style="color:var(--text2)">' + money(total) + '</td></tr>';
     }).join('')).join('');
+  const btn = (m, label) => '<button class="add-btn" data-m="' + m + '" onclick="smStakeAdviceMode(this.dataset.m)" style="' + (SM_ADV_MODE === m ? 'background:var(--brand);color:#fff;border-color:var(--brand)' : '') + '">' + label + '</button>';
+  const ctl = byLine
+    ? '<span style="color:var(--text2)">£</span><input type="number" id="sm-adv-line" value="' + (SM_ADV_LINE || '') + '" step="0.5" min="0" style="width:70px" oninput="smStakeAdviceRender()"><span style="color:var(--text2)">on every line, whatever the type</span>'
+    : '<span style="color:var(--text2)">same total as a £</span><input type="number" id="sm-ref-unit" value="' + (SM_ADV_REF || '') + '" step="0.5" min="0" style="width:70px" oninput="smStakeAdviceRender()"><span style="color:var(--text2)">' + SM_REF_TYPE + ' (' + money(budget) + ')</span>';
   el.innerHTML =
-    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:13px">' +
-      '<b>Stake advice</b><span style="color:var(--text2)">equal to a</span>' +
-      '<span style="display:inline-flex;align-items:center;gap:4px">£<input type="number" id="sm-ref-unit" value="' + (refUnit || '') + '" step="0.5" min="0" style="width:70px" oninput="smStakeAdviceRender()"></span>' +
-      '<span style="color:var(--text2)">' + SM_REF_TYPE + ' (' + refLines + ' lines = ' + money(budget) + ' total)</span></div>' +
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:13px"><b>Stake advice</b>' + btn('line', 'Same per line') + btn('total', 'Same total') + ctl + '</div>' +
     '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="font-size:11px;color:var(--text3)"><th style="text-align:left;font-weight:400">Type</th><th class="r" style="font-weight:400">Size</th><th class="r" style="font-weight:400">Unit stake</th><th class="r" style="font-weight:400">Total</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-    '<div style="margin-top:8px;font-size:11.5px;color:var(--text3)">Same total outlay each time, rounded to the nearest penny per line (so totals can differ by a few pence). Straight accumulators put the whole amount on one line: all selections must win. Click a row to use it.</div>';
-  const inp = document.getElementById('sm-ref-unit'); // keep focus while typing
-  if (prev && document.activeElement === prev) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    '<div style="margin-top:8px;font-size:11.5px;color:var(--text3)">' + (byLine
+      ? 'The same stake on every line keeps the unit consistent, but the total risked grows with the number of lines (a Lucky 127 costs 127 lines). Straight accumulators are a single line.'
+      : 'Same total outlay each time, rounded to the nearest penny per line (totals can differ by a few pence). Straight accumulators put the whole amount on one line.') + ' Click a row to use it.</div>';
+  const act = document.activeElement && document.activeElement.id;
+  const f = act && document.getElementById(act); if (f && f.setSelectionRange) { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) {} }
 }
 function smStakeAdviceUse(type, unit) {
   document.getElementById('sm-unit').value = unit;
