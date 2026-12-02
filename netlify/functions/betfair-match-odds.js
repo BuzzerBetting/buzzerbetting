@@ -566,10 +566,13 @@ async function findDartsMarketRunner(player, marketName, runnerName, line, appKe
 // type to stay under the 1000-result cap, books 40 markets per call to stay under the data-weight
 // limit). For oc-scraper's early_prices_scan.py, which turns each into team expected goals —
 // one call per pipeline run instead of one search per fixture.
-async function fetchCard(hours, appKey, session) {
+async function fetchCard(hours, appKey, session, extra = false) {
   const now = Date.now(), end = now + hours * 3600e3, WINDOW = 12 * 3600e3;
   const markets = [];
-  for (const code of ['MATCH_ODDS', 'OVER_UNDER_25']) {
+  // extra=1 (2026-12-02, SharpBetting multis): also BTTS and the 1.5 / 3.5 goal lines.
+  const CODES = extra ? ['MATCH_ODDS', 'OVER_UNDER_25', 'OVER_UNDER_15', 'OVER_UNDER_35', 'BOTH_TEAMS_TO_SCORE'] : ['MATCH_ODDS', 'OVER_UNDER_25'];
+  const FIELD = { MATCH_ODDS: 'matchOdds', OVER_UNDER_25: 'ou25', OVER_UNDER_15: 'ou15', OVER_UNDER_35: 'ou35', BOTH_TEAMS_TO_SCORE: 'btts' };
+  for (const code of CODES) {
     for (let from = now; from < end; from += WINDOW) {
       const cat = await bfCall('listMarketCatalogue', {
         filter: { eventTypeIds: [FOOTBALL_EVENT_TYPE_ID], marketTypeCodes: [code],
@@ -594,9 +597,9 @@ async function fetchCard(hours, appKey, session) {
       const rb = (b.runners || []).find(x => x.selectionId === r.selectionId) || {};
       return { name: r.runnerName, sortPriority: r.sortPriority,
                back: rb.ex?.availableToBack?.[0]?.price ?? null, lay: rb.ex?.availableToLay?.[0]?.price ?? null,
-               ltp: rb.lastPriceTraded ?? null };
+               ltp: rb.lastPriceTraded ?? null, backSize: rb.ex?.availableToBack?.[0]?.size ?? null };
     }).sort((a, b) => a.sortPriority - b.sortPriority);
-    ev[code === 'MATCH_ODDS' ? 'matchOdds' : 'ou25'] = { totalMatched: b.totalMatched, runners };
+    ev[FIELD[code]] = { totalMatched: b.totalMatched, runners };
   }
   return Object.values(events).filter(e => e.matchOdds);
 }
@@ -783,7 +786,7 @@ async function runAction(action, params, appKey, session) {
   }
   if (action === 'card') {
     const hours = Math.max(1, Math.min(72, parseFloat(params.hours) || 36));
-    const events = await fetchCard(hours, appKey, session);
+    const events = await fetchCard(hours, appKey, session, params.extra === "1");
     return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, count: events.length, events }) };
   }
 
