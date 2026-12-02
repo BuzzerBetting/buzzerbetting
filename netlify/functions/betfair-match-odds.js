@@ -717,7 +717,7 @@ async function matchStateAction(params, appKey, session) {
   const teamLine = i => (cat || []).find(m => { const g = /^(.+) Over\/Under 1\.5 Goals$/.exec((m.marketName || '').trim()); return g && fuzzyTeamMatch(parts[i], g[1]); });
   // 2026-12-02: markets read off the FULL-TIME grid only (win to nil, win & over, win & BTTS) don't depend on the
   // 1st-half line or the half-time score grid, so those aren't required (or gated) for them.
-  const ftOnly = ['win-to-nil', 'win-over', 'win-btts'].includes(mkt);
+  const ftOnly = ['win-to-nil', 'win-over', 'win-btts', 'win-scores', 'win-by', 'team-over'].includes(mkt);
   // 2026-12-02 (user): the team goals line need not be 1.5 - a big underdog's 1.5 is long/wide so use 0.5, a very short
   // favourite's can use 2.5. Collect every team O/U 0.5/1.5/2.5 market; the one actually used is picked after pricing.
   const teamLinesFor = i => { const o = {}; for (const m of cat || []) { const g = /^(.+) Over\/Under ([0-2]\.5) Goals$/.exec((m.marketName || '').trim()); if (g && fuzzyTeamMatch(parts[i], g[1])) o[g[2]] = m; } return o; };
@@ -795,7 +795,42 @@ async function matchStateAction(params, appKey, session) {
   else if (mkt === 'win-over') fair = MS_MODEL.resultAndOver(r.grid, side, parseFloat(line));
   else if (mkt === 'win-btts') fair = MS_MODEL.resultAndBtts(r.grid, side);
   else if (mkt === 'win-to-nil') fair = r.winToNil[side];  // 2026-12-02: team wins and opponent doesn't score, off the model grid
-  else return fail('unknown mkt ' + mkt);
+  else {
+    // 2026-12-02: more markets read off the same model grids (full-time grid G 0..10, 1st-half grid H 0..5, 2nd half = independent Poissons).
+    const opp = side === 'home' ? 'away' : 'home';
+    const G = r.grid, H = r.halfGrid;
+    const tg = (h, a) => side === 'home' ? h : a, og = (h, a) => side === 'home' ? a : h;
+    const sumG = fn => { let p = 0; for (let h = 0; h <= 10; h++) for (let a = 0; a <= 10; a++) if (fn(h, a)) p += G[h][a]; return p; };
+    const sumH = fn => { let p = 0; for (let h = 0; h <= 5; h++) for (let a = 0; a <= 5; a++) if (fn(h, a)) p += H[h][a]; return p; };
+    const lineN = parseFloat(line);
+    const whoOpp = String(params.who || 'team') === 'opp';
+    const tgW = whoOpp ? og : tg;
+    let p = null;
+    if (mkt === 'win-scores') { const set = new Set(String(params.scores || '').split(',').map(x => x.trim())); p = sumG((h, a) => set.has(tg(h, a) + '-' + og(h, a))); }
+    else if (mkt === 'win-by') { const n = parseInt(params.n, 10); p = sumG((h, a) => tg(h, a) - og(h, a) === n); }
+    else if (mkt === 'team-over') p = sumG((h, a) => tgW(h, a) > lineN);
+    else if (mkt === 'team-1h-over') p = sumH((h, a) => tgW(h, a) > lineN);
+    else if (mkt === 'btts-1h') p = sumH((h, a) => h > 0 && a > 0);
+    else if (mkt === 'ht-handicap') p = sumH((h, a) => tg(h, a) - og(h, a) >= 2);   // -1 handicap at HT: must lead by 2+
+    else if (mkt === 'score-both-halves') {
+      const p1 = sumH((h, a) => tg(h, a) > 0);
+      const lam2 = side === 'home' ? r.xg.home2H : r.xg.away2H;
+      p = p1 * (1 - Math.exp(-lam2));
+    } else if (mkt === 'htft') {
+      const kind = (x, d) => d > 0 ? (x === 'win') : d < 0 ? (x === 'lose') : (x === 'draw');
+      const l2t = side === 'home' ? r.xg.home2H : r.xg.away2H, l2o = side === 'home' ? r.xg.away2H : r.xg.home2H;
+      const pz = (k, l) => Math.exp(-l) * Math.pow(l, k) / [1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880, 3628800][k];
+      p = 0;
+      for (let h1 = 0; h1 <= 5; h1++) for (let a1 = 0; a1 <= 5; a1++) {
+        const d1 = tg(h1, a1) - og(h1, a1); if (!kind(String(params.ht), d1)) continue;
+        for (let t2 = 0; t2 <= 10; t2++) for (let o2 = 0; o2 <= 10; o2++) {
+          const dF = d1 + t2 - o2; if (!kind(String(params.ft), dF)) continue;
+          p += H[h1][a1] * pz(Math.min(t2, 10), l2t) * pz(Math.min(o2, 10), l2o);
+        }
+      }
+    } else return fail('unknown mkt ' + mkt);
+    fair = p > 0 ? 1 / p : null;
+  }
   if (!fair || !isFinite(fair)) return fail('model returned no fair');
   const worstSpread = Math.max(ovrSide.home ? 0 : lines.home.spread, ovrSide.away ? 0 : lines.away.spread, ftOnly ? 0 : lines.fh.spread, full.worst, half.worst);
   const usedB365 = !!(ovrSide.home || ovrSide.away);

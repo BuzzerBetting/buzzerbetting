@@ -51,6 +51,7 @@ function run(inp, opts = {}) {
   const fair = p => p > 0 ? 1 / p : null;
   return {
     grid: F,
+    halfGrid: half.norm,   // 2026-12-02: normalised 1st-half score grid (0..5 each), for 1H markets
     xg: { home: lamH, away: lamA, home1H: h1H, away1H: a1H, home2H: h2H, away2H: a2H, firstHalfTotal: lamHalf },
     gridOverround: { full: full.total, firstHalf: half.total },
     firstHalfResult: { home: fair(p1Hw), draw: fair(p1Hd), away: fair(p1Ha) },
