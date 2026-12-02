@@ -2569,7 +2569,10 @@ router.get('/sharp-placed', (req, res) => {
     for (const r of rows) {
       let f = {}; try { f = JSON.parse(r.fields || '{}'); } catch (_) {}
       for (let i = 1; i <= 7; i++) {
-        const t = String(f['Bet ' + i] || '').replace(/\s*@\s*[\d.]+\s*$/, '').trim();
+        let t = String(f['Bet ' + i] || '').trim();
+        // some legs were pasted straight off the SharpBetting site: "<Match>\t<Selection>\t<Book>\t<odds>" -> "<Match>: <Selection>"
+        if (t.includes('\t')) { const p = t.split('\t').map(x => x.trim()); t = p[0] + ': ' + (p[1] || ''); }
+        t = t.replace(/\s*@\s*[\d.]+\s*$/, '').trim();
         if (t) legs.push({ leg: t, sheet: r.bet_type, betId: r.id });
       }
     }
