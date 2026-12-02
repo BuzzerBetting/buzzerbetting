@@ -8618,6 +8618,9 @@ function initBetsPage() {
       }
       banner.innerHTML = `<i class="ti ti-user"></i> Logging this bet on behalf of <strong>${escapeHtml(window.pendingStakeForPerson)}</strong> — their debt will update automatically once it's settled.`;
     }
+    // 2026-12-02: one-shot hook for pages that open the bets page and pre-fill a sheet (SharpBetting Log). It runs AFTER this
+    // start-up has finished (its own reset for the Assistant included), so nothing can wipe the pre-fill afterwards.
+    if (typeof window.betsPageAfterInit === 'function') { const f = window.betsPageAfterInit; window.betsPageAfterInit = null; try { f(); } catch (e) { console.error(e); } }
   });
   initQuickBet();
 }
@@ -19028,30 +19031,29 @@ async function smLog(i) {
   const user = CURRENT_USER_ROLE === 'staff' ? 'assistant' : 'buzzer'; // whoever is logged in: staff = Assistant, otherwise Buzzer
   const key = user === 'assistant' ? 'SharpBetting' : 'SharpBetting Buzzer';
   if (typeof CUSTOM_SHEETS_LOADED !== 'undefined' && !CUSTOM_SHEETS_LOADED) await loadCustomSheets();
-  showSec('bets-combined');
-  // 2026-12-02 (Assistant's Log button half-worked): for the Assistant (staff) the bets page, once its custom sheets load,
-  // calls onBetsUserChange() itself, which wipes the bet-type dropdown and hides the form - after a synchronous setup here
-  // has already run. Let the page finish its own start-up first, then pick the user and sheet.
-  await new Promise(r => setTimeout(r, 120));
-  document.getElementById('bets-user-select').value = user;
-  onBetsUserChange();
-  document.getElementById('bets-type-select').value = key;
-  if (document.getElementById('bets-type-select').value !== key) { // sheet list not there yet: load it, then try again
-    await loadCustomSheets();
+  // 2026-12-02: the bets page runs its own start-up on every visit (it re-fetches the custom sheets and, for the Assistant,
+  // resets the user/sheet pickers when that returns). Everything below therefore runs from a one-shot hook that the page
+  // calls once that start-up has finished; a timer fallback covers the page not firing it.
+  let done = false;
+  const fill = () => {
+    document.getElementById('bets-user-select').value = user;
     onBetsUserChange();
     document.getElementById('bets-type-select').value = key;
-  }
-  onBetsTypeChange();
-  toggleBetsAddForm();
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
-  setVal('bef-Bookie', document.getElementById('sm-book').value === '__best' ? '' : document.getElementById('sm-book').value);
-  setVal('bef-Multi_Type', m.type);
-  setVal('bef-Unit_Stake', m.unit.toFixed(2));
-  m.legs.forEach((l, k) => setVal('bef-Bet_' + (k + 1), `${l.match}: ${l.selection} @ ${l.odds.toFixed(2)}`));
-  if (typeof refreshLegAccountDropdowns === 'function') refreshLegAccountDropdowns();
-  const stakeInput = document.querySelector('#bet-entry-legs .leg-stake');
-  if (stakeInput) stakeInput.value = m.stake.toFixed(2);
-  if (typeof updateBetEntryTotal === 'function') updateBetEntryTotal();
+    onBetsTypeChange();
+    toggleBetsAddForm();
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
+    setVal('bef-Bookie', document.getElementById('sm-book').value === '__best' ? '' : document.getElementById('sm-book').value);
+    setVal('bef-Multi_Type', m.type);
+    setVal('bef-Unit_Stake', m.unit.toFixed(2));
+    m.legs.forEach((l, k) => setVal('bef-Bet_' + (k + 1), `${l.match}: ${l.selection} @ ${l.odds.toFixed(2)}`));
+    if (typeof refreshLegAccountDropdowns === 'function') refreshLegAccountDropdowns();
+    const stakeInput = document.querySelector('#bet-entry-legs .leg-stake');
+    if (stakeInput) stakeInput.value = m.stake.toFixed(2);
+    if (typeof updateBetEntryTotal === 'function') updateBetEntryTotal();
+  };
+  window.betsPageAfterInit = () => { if (done) return; done = true; fill(); };
+  showSec('bets-combined');
+  setTimeout(() => { if (!done && typeof window.betsPageAfterInit === 'function') { window.betsPageAfterInit(); window.betsPageAfterInit = null; } }, 4000);
 }
 
 // "Log" on a Ones to Watch row (2026-12-01) — for taking an early bet. Goes into the same Ledger >
