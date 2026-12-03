@@ -5420,7 +5420,7 @@ router.post('/pricedup-boosts/ingest', (req, res) => {
 router.get('/skybet-boosts', (req, res) => {
   try {
     const sport = req.query.sport ? String(req.query.sport) : null;
-    const maxAgeMin = sport === 'Football' ? 20 : 12; // horse tab reloads ~3-4 min, football ~5 min
+    const maxAgeMin = (sport === 'Football' || sport === 'Golf') ? 20 : 12; // horse tab reloads ~3-4 min, football/golf ~5 min
     const where = sport ? 'WHERE sport = ?' : '';
     const args = sport ? [sport] : [];
     const latest = (db.prepare(`SELECT MAX(scraped_at) AS latest FROM skybet_boosts ${where}`).get(...args) || {}).latest;
