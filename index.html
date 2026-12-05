@@ -2742,7 +2742,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <label><input type="checkbox" class="sm-mkt" value="Goals 3.5" checked onchange="smRefreshPool()"> Goals 3.5</label>
       <span style="border-left:1px solid var(--border);padding-left:12px"><label title="SharpBetting marks some prices red (its own top-bet flag) and the rest teal. Ticked = only red prices are used."><input type="checkbox" id="sm-top" checked onchange="smRefreshPool()"> <span style="color:#db1222;font-weight:600">Red</span> (top) bets only</label></span>
       <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Drops a leg when the best price you can BACK the same selection at on Betfair Exchange is more than 5% higher than the bookie price AND has at least £20 available. Prices within 5%, thinner BFEX prices and legs with no BFEX match are kept."><input type="checkbox" id="sm-bfex" checked onchange="smRefreshPool()"> Hide legs backable &gt;5% higher on BFEX (£20+)</label></span>
-      <span style="border-left:1px solid var(--border);padding-left:12px"><label title="Reads the SharpBetting sheets for BOTH Buzzer and Assistant (last 4 days) and leaves out any selection that is already in a logged slip, so a new Generate only uses selections not yet placed."><input type="checkbox" id="sm-placed" checked onchange="smRefreshPool()"> Skip selections already placed (Buzzer + Assistant)</label></span>
+      <span id="sm-placed-wrap" style="border-left:1px solid var(--border);padding-left:12px"><label title="Reads the SharpBetting sheets for BOTH Buzzer and Assistant (last 4 days) and leaves out any selection that is already in a logged slip, so a new Generate only uses selections not yet placed."><input type="checkbox" id="sm-placed" checked onchange="smRefreshPool()"> Skip selections already placed (Buzzer + Assistant)</label></span>
     </div>
     <div style="display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap">
       <button class="add-btn" onclick="smGenerate()"><i class="ti ti-wand"></i> Build multiples</button>
@@ -18693,7 +18693,21 @@ let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [], SM_BF_DROPPED = new Set(), 
 // 2026-12-02: legs already logged on either SharpBetting sheet (key = normalised "match: selection"), so Generate can skip them.
 let SM_PLACED = new Set(), SM_PLACED_DROPPED = 0, SM_PLACED_OK = false;
 const smNorm = t => String(t || '').toLowerCase().replace(/\s*@\s*[\d.]+\s*$/, '').replace(/\s+/g, ' ').trim();
+// 2026-12-05 (user): Calculator logins (Chester) can't log to the ledger, so they tick a built slip as placed instead.
+// The ticks are their own (bet_alert_placed, edge 'sharpmulti') and those selections never go into another build.
+let SM_MINE = new Set(), SM_MINE_OK = false;
+const smTicksOnly = () => CURRENT_USER_ROLE === 'calculator';
 async function smLoadPlaced() {
+  if (smTicksOnly()) {
+    SM_PLACED = new Set(); SM_PLACED_OK = false;
+    try {
+      const d = await ledgerApi('bet-alert-placed');
+      SM_MINE_OK = !!(d && d.ok);
+      if (SM_MINE_OK) SM_MINE = new Set(d.mine.filter(r => r.edge === 'sharpmulti').map(r => smNorm(r.match + ': ' + r.selection)));
+    } catch (e) { SM_MINE_OK = false; }   // keep whatever was last read, and say so on the status line
+    return;
+  }
+  SM_MINE = new Set();
   try {
     const d = await ledgerApi('sharp-placed');
     SM_PLACED = new Set((d && d.ok ? d.legs : []).map(l => smNorm(l.leg)));
@@ -18714,6 +18728,7 @@ async function initSharpMulti() {
   sel.innerHTML = '<option value="__best">Best price (any bookie)</option>' + books.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
   sel.value = books.includes(cur) ? cur : (books.includes('Paddy Power') ? 'Paddy Power' : '__best');
   smTypeBuild();
+  document.getElementById('sm-placed-wrap').style.display = smTicksOnly() ? 'none' : '';
   await smLoadPlaced();
   smRefreshPool();
   smUpdateStake();
@@ -18902,7 +18917,7 @@ function smLegPool() {
   SM_TOP_DROPPED = 0;
   SM_BF_DROPPED = new Set();
   SM_PLACED_DROPPED = 0;
-  const skipPlaced = !!(document.getElementById('sm-placed') || {}).checked;
+  const skipPlaced = !smTicksOnly() && !!(document.getElementById('sm-placed') || {}).checked;
   SM_PICKS.forEach(p => {
     if (p.kickoff <= now) return;
     if (day !== 'All' && p.day !== day) return;
@@ -18910,7 +18925,8 @@ function smLegPool() {
     if (book !== '__best' && p.book !== book) return;
     if (p.odds < minO || p.odds > maxO) return;
     if (onlyTop && !p.top) { SM_TOP_DROPPED++; return; }
-    if (skipPlaced && SM_PLACED.has(smNorm(p.match + ': ' + p.selection))) { SM_PLACED_DROPPED++; return; }
+    const legKey = smNorm(p.match + ': ' + p.selection);
+    if (SM_MINE.has(legKey) || (skipPlaced && SM_PLACED.has(legKey))) { SM_PLACED_DROPPED++; return; }
     if (hideBf && p.bfBack && p.bfBack > p.odds * (1 + SM_BF_TOLERANCE) && (p.bfBackSize || 0) >= SM_BF_MIN_SIZE) { SM_BF_DROPPED.add(p.sel + "|" + p.book); return; }
     const cur = bySel[p.sel];
     if (!cur || p.odds > cur.odds) bySel[p.sel] = p;
@@ -18925,7 +18941,7 @@ function smRefreshPool() {
   if (typeof baSetCount === 'function') baSetCount('sharpmulti', pool.length);
   const bfN = SM_PICKS.filter(p => p.bfBack).length;
   const bfTxt = document.getElementById('sm-bfex')?.checked ? ` · ${SM_BF_DROPPED.size} price${SM_BF_DROPPED.size === 1 ? '' : 's'} dropped (BFEX back is higher; ${bfN} of ${SM_PICKS.length} picks have a BFEX price, the rest are kept)` : '';
-  const placedTxt = document.getElementById('sm-placed')?.checked ? (SM_PLACED_OK ? ` · ${SM_PLACED_DROPPED} already placed (left out)` : ' · could not read placed bets, nothing excluded') : '';
+  const placedTxt = smTicksOnly() ? (SM_MINE_OK ? ` · ${SM_PLACED_DROPPED} ticked as placed (left out)` : ' · could not read your placed ticks') : document.getElementById('sm-placed')?.checked ? (SM_PLACED_OK ? ` · ${SM_PLACED_DROPPED} already placed (left out)` : ' · could not read placed bets, nothing excluded') : '';
   const topTxt = document.getElementById('sm-top')?.checked ? ` · ${SM_TOP_DROPPED} teal price${SM_TOP_DROPPED === 1 ? '' : 's'} dropped` : '';
   document.getElementById('sm-status').textContent = `${pool.length} legs across ${events.size} fixtures in the pool · picks last fetched ${t}${topTxt}${bfTxt}${placedTxt}`;
 }
@@ -19015,12 +19031,14 @@ function smRender() {
   const out = document.getElementById('sm-results');
   const fmtT = ts => new Date(ts * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   out.innerHTML = SM_BUILT.map((m, i) => `
-    <div class="card card-pad" style="margin-bottom:10px">
+    <div class="card card-pad" style="margin-bottom:10px${m.placed ? ';border:1px solid var(--green)' : ''}">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
         <div style="font-weight:600">#${i + 1} · ${m.type}</div>
         <div style="font-size:12px;color:var(--text2)">${m.lines} lines × £${m.unit.toFixed(2)} = <b>£${m.stake.toFixed(2)}</b> · returns £${m.maxReturn.toFixed(2)} if all win</div>
         <div style="margin-left:auto;white-space:nowrap">
-          <button class="add-btn" onclick="smLog(${i})"><i class="ti ti-plus"></i> Log</button>
+          ${!smTicksOnly() ? `<button class="add-btn" onclick="smLog(${i})"><i class="ti ti-plus"></i> Log</button>`
+            : m.placed ? `<button class="add-btn" onclick="smTick(${i},false,this)" title="Click to undo" style="background:var(--green);border-color:var(--green);color:#fff"><i class="ti ti-check"></i> Placed</button>`
+            : `<button class="add-btn" onclick="smTick(${i},true,this)" title="Mark this bet as placed: its selections are left out of future builds" style="border-color:var(--green);color:var(--green)"><i class="ti ti-check"></i> Mark placed</button>`}
           <button class="add-btn" onclick="smCopy(${i},this)"><i class="ti ti-copy"></i> Copy</button>
         </div>
       </div>
@@ -19031,6 +19049,29 @@ function smRender() {
         <td class="r" style="font-size:12px;color:var(--text2)">${escapeHtml(l.book)}</td>
         <td class="r tn" style="font-weight:600;color:var(--green)">${l.odds.toFixed(2)}</td></tr>`).join('')}</tbody></table>
     </div>`).join('');
+}
+
+// Tick / untick every selection of one built slip. The slips already on screen stay (a batch can share a leg and all
+// still be placed); only later builds leave the ticked selections out. Undo keeps any leg another ticked slip uses.
+async function smTick(i, placed, btn) {
+  const m = SM_BUILT[i]; if (!m) return;
+  const legKey = l => smNorm(l.match + ': ' + l.selection);
+  const keep = new Set(placed ? [] : SM_BUILT.filter(x => x !== m && x.placed).flatMap(x => x.legs.map(legKey)));
+  btn.disabled = true;
+  try {
+    for (const l of m.legs) {
+      if (keep.has(legKey(l))) continue;
+      const d = await ledgerApi('bet-alert-placed', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ placed, edge: 'sharpmulti', match: l.match, market: '', selection: l.selection, bookie: l.book, odds: l.odds }) });
+      if (!d || !d.ok) throw new Error((d && d.error) || 'not saved');
+      if (placed) SM_MINE.add(legKey(l)); else SM_MINE.delete(legKey(l));
+    }
+    m.placed = placed;
+  } catch (e) {
+    showToast('Could not save the tick, try again (' + e.message + ')', { color: 'var(--red)', bg: 'var(--surface2)' });
+  }
+  smRender();
+  smRefreshPool();
 }
 
 function smMultiText(m) {
