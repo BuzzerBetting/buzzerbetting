@@ -2824,6 +2824,9 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div id="ba-panel-watch" class="ba-panel" style="display:none">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
       <div class="smeta" style="margin:0"><span class="pulse"></span><strong id="ba-watch-count" style="color:var(--green);font-weight:500">—</strong></div>
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-size:12.5px;color:var(--text2)" title="Same setting as Calculated +EV: show only bets that are +EV on each of the player's own seasons. SOT-split markets and ticked rows always show.">
+        <input type="checkbox" id="ba-watch-hist-toggle" checked onchange="setCalcEvHistOnly(this.checked)"> History criteria only
+      </label>
       <div style="display:flex;gap:8px">
         <select class="fairs-source-select" onchange="onFairsSourceChange(this.value)" title="Which fair-odds source prices every row below — BFEX-only, the OC/BB blend, or that blend with the tiered safety margin on top. Posting/tracking always uses BFEX-priority regardless." style="background:var(--surface);color:var(--text2);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 10px;font-size:12.5px;font-family:inherit;cursor:pointer">
           <option value="bfex">Fairs: BFEX</option>
@@ -16516,6 +16519,8 @@ function calcEvHistOnly(){ try { return localStorage.getItem('bb_calc_ev_hist_on
 function setCalcEvHistOnly(on){
   try { localStorage.setItem('bb_calc_ev_hist_only', on ? '1' : '0'); } catch(e) {}
   if (typeof cevLastBets !== 'undefined' && cevLastBets) renderEVResults(cevLastBets);
+  const calcCb = document.getElementById('calc-ev-hist-toggle'); if (calcCb) calcCb.checked = !!on;
+  if (typeof BA_WATCH_ROWS !== 'undefined' && BA_WATCH_ROWS.length) { renderBaWatch(); baSetCount('watch', BA_WATCH_RENDERED_ROWS.length); }
 }
 function recordCalcEvBets(bets) {
   const rows = bets.filter(b => !b.noCalc && b.matchId && b.playerId && b.bestFair && b.bestEv != null).map(b => ({
@@ -18584,7 +18589,7 @@ async function loadBaWatch(){
   } catch(e) {}
   BA_WATCH_ROWS = rows;
   renderBaWatch();
-  const shown = rows.filter(r => baBookEnabled(r.bookie) && !gvKickoffPassed(r.kickoffDate, r.kickoff));
+  const shown = BA_WATCH_RENDERED_ROWS;
   baSetCount('watch', shown.length);
   baReportSeen('watch', shown.map(r => ({ match: r.match, market: r.market, selection: r.selection, bk: r.bookie, odds: r.odds, ev: r.ev })));
   refreshBaWatchRemovedBadge();
@@ -18603,6 +18608,14 @@ function applyFairsSourceWatch(rows, source) {
   });
 }
 let BA_WATCH_RENDERED_ROWS = [];
+const OTW_CALC_LABEL = { 'Header Goal': 'Header', 'OTB Goal': 'OTB', 'SOT Outside Box': 'OTB SOT' }; // tab label -> Calc +EV label
+// On Calculated +EV the SOT-split rows are never hidden by History criteria, so they aren't here either. Ticked and
+// manually overridden rows are the user's own choice and stay. Inside Box has no record to test, so it is hidden.
+const OTW_HIST_EXEMPT = new Set(['Headed SOT', 'OTB SOT', 'Left Foot SOT', 'Right Foot SOT']);
+function otwHistOk(r){
+  if (r.state === 'ticked' || r.baseFairOverridden || OTW_HIST_EXEMPT.has(r.market)) return true;
+  return calcEvHistPass(r, parseFloat(r.odds)) === true;
+}
 function renderBaWatch(){
   const body = document.getElementById('ba-watch-body');
   const countEl = document.getElementById('ba-watch-count');
@@ -18612,16 +18625,13 @@ function renderBaWatch(){
   let rows = BA_WATCH_ROWS.filter(r => baBookEnabled(r.bookie) && !gvKickoffPassed(r.kickoffDate, r.kickoff));
   rows = applyFairsSourceWatch(rows, getFairsSource());
   rows = applyWatchBaseOverrides(rows); // manual Source Fair edits win over the dropdown source
-  // 2026-09-24, user-reported: switching the fairs-source dropdown recomputes fair/ev off a
-  // different source than the one ones_to_watch_scan.py gated on at scan time (OTW_THRESHOLD_PCT
-  // there), so a row that only cleared +3% under the server's official blend could show negative
-  // once re-priced off e.g. BFEX-only. Ones to Watch's whole point is a pre-filtered "only real
-  // early value" feed — unlike Calculated +EV's broader review table, which deliberately never
-  // hides a row (see applyFairsSource's own docstring) — so re-apply that same bar here. A
-  // manually-overridden row is exempt: that's the user's own deliberate what-if entry, always
-  // shown regardless of the result.
-  const OTW_THRESHOLD_PCT_CLIENT = 3.0; // must match oc-scraper/scripts/ones_to_watch_scan.py
-  rows = rows.filter(r => r.baseFairOverridden || (typeof r.ev === 'number' && isFinite(r.ev) && r.ev >= OTW_THRESHOLD_PCT_CLIENT));
+  // 2026-09-24, user-reported: switching the fairs-source dropdown re-prices rows off a source other than the one the
+  // scan gated on, so the edge bar is re-applied here. A manually-overridden row is exempt (the user's own what-if).
+  // 2026-12-05 (user): same rules as Calculated +EV - per-market minimum edge and the history criteria.
+  rows = rows.filter(r => r.baseFairOverridden || (typeof r.ev === 'number' && isFinite(r.ev) && r.ev >= calcEvMinPct(OTW_CALC_LABEL[r.market] || r.market)));
+  const histCb = document.getElementById('ba-watch-hist-toggle');
+  if (histCb) histCb.checked = calcEvHistOnly();
+  if (calcEvHistOnly()) rows = rows.filter(otwHistOk);
   const watchSortMode = getBaSort('watch');
   rows.sort((x, y) => watchSortMode === 'time'
     ? (baTimeSortKey(x,'kickoff','kickoffDate') - baTimeSortKey(y,'kickoff','kickoffDate'))

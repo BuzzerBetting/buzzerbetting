@@ -5092,11 +5092,12 @@ router.get('/ones-to-watch', (req, res) => {
   try {
     pruneKickedOffOtw();
     const rows = db.prepare(
-      `SELECT id, match_id AS matchId, match, kickoff, kickoff_date AS kickoffDate, market, selection, fair, base_fair AS baseFair, conf, bookie, odds, ev, source, bfex_lpm AS bfexLpm, bfex_matched AS bfexMatched, bfex_fair AS bfexFair, oc_bb_blend_fair AS ocBbBlendFair, oc_safety_margin_fair AS ocSafetyMarginFair, base_bfex_fair AS baseBfexFair, base_oc_bb_blend_fair AS baseOcBbBlendFair, base_oc_safety_margin_fair AS baseOcSafetyMarginFair, state, checked_at AS checkedAt
+      `SELECT id, match_id AS matchId, match, kickoff, kickoff_date AS kickoffDate, market, selection, fair, base_fair AS baseFair, conf, bookie, odds, ev, source, bfex_lpm AS bfexLpm, bfex_matched AS bfexMatched, bfex_fair AS bfexFair, oc_bb_blend_fair AS ocBbBlendFair, oc_safety_margin_fair AS ocSafetyMarginFair, base_bfex_fair AS baseBfexFair, base_oc_bb_blend_fair AS baseOcBbBlendFair, base_oc_safety_margin_fair AS baseOcSafetyMarginFair, state, checked_at AS checkedAt, hist_p AS histP
          FROM ones_to_watch
         WHERE state != 'removed'
         ORDER BY (state = 'ticked') DESC, ev DESC`
     ).all();
+    for (const r of rows) { try { r.histP = r.histP ? JSON.parse(r.histP) : null; } catch (_) { r.histP = null; } }
     res.json({ ok: true, rows });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
@@ -5161,8 +5162,8 @@ router.post('/ones-to-watch/ingest', (req, res) => {
     const tx = db.transaction(() => {
       db.prepare(`DELETE FROM ones_to_watch WHERE match_id = ? AND state = 'pending'`).run(mid);
       const ins = db.prepare(
-        `INSERT INTO ones_to_watch (match_id, match, kickoff, kickoff_date, market, selection, fair, base_fair, conf, bookie, odds, ev, source, bfex_lpm, bfex_matched, bfex_fair, oc_bb_blend_fair, oc_safety_margin_fair, base_bfex_fair, base_oc_bb_blend_fair, base_oc_safety_margin_fair, checked_at, state, created_at, updated_at)
-         VALUES (@match_id, @match, @kickoff, @kickoff_date, @market, @selection, @fair, @base_fair, @conf, @bookie, @odds, @ev, @source, @bfex_lpm, @bfex_matched, @bfex_fair, @oc_bb_blend_fair, @oc_safety_margin_fair, @base_bfex_fair, @base_oc_bb_blend_fair, @base_oc_safety_margin_fair, @checked_at, 'pending', @now, @now)
+        `INSERT INTO ones_to_watch (match_id, match, kickoff, kickoff_date, market, selection, fair, base_fair, conf, bookie, odds, ev, source, bfex_lpm, bfex_matched, bfex_fair, oc_bb_blend_fair, oc_safety_margin_fair, base_bfex_fair, base_oc_bb_blend_fair, base_oc_safety_margin_fair, checked_at, hist_p, state, created_at, updated_at)
+         VALUES (@match_id, @match, @kickoff, @kickoff_date, @market, @selection, @fair, @base_fair, @conf, @bookie, @odds, @ev, @source, @bfex_lpm, @bfex_matched, @bfex_fair, @oc_bb_blend_fair, @oc_safety_margin_fair, @base_bfex_fair, @base_oc_bb_blend_fair, @base_oc_safety_margin_fair, @checked_at, @hist_p, 'pending', @now, @now)
          ON CONFLICT(match_id, market, selection) DO NOTHING`   // a ticked row already holds this key — keep it
       );
       for (const r of incoming) {
@@ -5190,6 +5191,7 @@ router.post('/ones-to-watch/ingest', (req, res) => {
           base_oc_bb_blend_fair: r.baseOcBbBlendFair != null ? Number(r.baseOcBbBlendFair) : null,
           base_oc_safety_margin_fair: r.baseOcSafetyMarginFair != null ? Number(r.baseOcSafetyMarginFair) : null,
           checked_at: typeof r.checkedAt === 'string' ? r.checkedAt : null,
+          hist_p: Array.isArray(r.histP) ? JSON.stringify(r.histP) : null,
           now,
         });
       }

@@ -181,7 +181,16 @@ function calcEvMinPct(market) {
   if (market === 'Header') return 20.0;
   return 5.0;
 }
-const OTW_THRESHOLD_PCT = 3.0;
+// Ones to Watch follows Calculated +EV's rules (2026-12-05) - keep in step with index.html otwHistOk / OTW_CALC_LABEL.
+const OTW_CALC_LABEL = { 'Header Goal': 'Header', 'OTB Goal': 'OTB', 'SOT Outside Box': 'OTB SOT' };
+const OTW_HIST_EXEMPT = new Set(['Headed SOT', 'OTB SOT', 'Left Foot SOT', 'Right Foot SOT']);
+function otwHistOk(market, histJson, odds) {
+  if (OTW_HIST_EXEMPT.has(market)) return true;
+  let p = null; try { p = JSON.parse(histJson); } catch (_) {}
+  const ok = x => typeof x === 'number' && isFinite(x);
+  if (!Array.isArray(p) || !ok(p[0]) || !ok(p[1])) return false;
+  return (ok(p[2]) ? p.slice(0, 3) : p.slice(0, 2)).every(x => odds * x > 1);
+}
 const EP_MIN_EV = 10;
 const OUTLIERS_ALL_MARKETS = new Set(['AGS', 'First scorer', 'Cards', 'SOT', 'Assist', 'Shots 1+', 'Shots 2+', 'Shots 3+']);
 
@@ -274,7 +283,7 @@ const BUILDERS = {
   },
   async watch(ctx) {
     const rows = db.prepare(
-      `SELECT match, match_id AS matchId, kickoff, kickoff_date AS kickoffDate, market, selection, bookie, odds, oc_bb_blend_fair AS blend
+      `SELECT match, match_id AS matchId, kickoff, kickoff_date AS kickoffDate, market, selection, bookie, odds, oc_bb_blend_fair AS blend, hist_p AS histP, state
          FROM ones_to_watch WHERE state != 'removed'`
     ).all();
     const out = [];
@@ -283,7 +292,8 @@ const BUILDERS = {
       const fair = num(r.blend), odds = num(r.odds);
       if (fair == null || !(fair > 0) || !(odds > 0)) continue;
       const ev = (odds / fair - 1) * 100;
-      if (ev < OTW_THRESHOLD_PCT) continue;
+      if (ev < calcEvMinPct(OTW_CALC_LABEL[r.market] || r.market)) continue;
+      if (r.state !== 'ticked' && !otwHistOk(r.market, r.histP, odds)) continue;
       out.push({ match: r.match, market: r.market, selection: r.selection, bk: bookName(r.bookie), odds, fair, ev, t: r.kickoff, d: r.kickoffDate, matchId: r.matchId });
     }
     return out;
