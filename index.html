@@ -18658,7 +18658,7 @@ function renderBaWatch(){
       <td style="font-size:12px;color:var(--text3);white-space:nowrap">${r.kickoff ?? ''}</td>
       <td style="font-size:12px;color:var(--text3);white-space:nowrap">${escapeHtml(r.match || '')}</td>
       <td style="font-size:12px;color:var(--text2)">${escapeHtml(r.market || '')}</td>
-      <td style="font-weight:500">${escapeHtml(r.selection || '')}</td>
+      <td style="font-weight:500">${escapeHtml(r.selection || '')}${r.selId ? `<div class="baw-l5" data-pid="${escapeHtml(String(r.selId))}" data-market="${escapeHtml(OTW_CALC_LABEL[r.market] || r.market || '')}" style="font-weight:400;font-size:11.5px;color:var(--text3);margin-top:2px;white-space:nowrap"></div>` : ''}</td>
       <td class="r tn">${r.baseFair != null
         ? `<input type="text" inputmode="decimal" value="${Number(r.baseFair).toFixed(2)}" onchange="setWatchBaseOverrideById(${r.id},this.value)" title="Edit the AGS/SOT base fair — Fair/EV recalculate automatically" style="width:50px;background:${r.baseFairOverridden?'var(--amber-bg)':'var(--surface)'};color:var(--text2);border:.5px solid var(--border);border-radius:5px;padding:2px 4px;font-size:12.5px;font-family:inherit;text-align:right">`
           + (r.baseFairOverridden ? `<button onclick="setWatchBaseOverrideById(${r.id},'')" title="Reset to the official value" style="background:none;border:none;color:var(--text3);cursor:pointer;padding:0 2px;line-height:1;vertical-align:middle"><i class="ti ti-x" style="font-size:11px"></i></button>` : '')
@@ -18678,6 +18678,17 @@ function renderBaWatch(){
       </td>
     </tr>`;
   }).join('');
+  bawFillLast5();
+}
+// Last 5 dots under each Ones to Watch player (2026-12-05, user) - same data and look as Calculated +EV's.
+function bawFillLast5(){
+  document.querySelectorAll('#ba-watch-body .baw-l5[data-pid]').forEach(el => {
+    if (!CEV_L5_FIELD[el.dataset.market]) return;
+    cevL5Get(el.dataset.pid).then(g => {
+      el.innerHTML = g ? cevL5Html(el.dataset.market, g) : '';
+      if (g) el.title = 'Last 5 appearances (any club/competition), oldest to newest. Green = he did it at least once in that game. FotMob shotmap.';
+    });
+  });
 }
 // ==================== SHARPBETTING MULTIS (2026-12-01) ====================
 // Football picks scraped from SharpBetting (oc-scraper/scripts/sharpbetting_fetch.py -> /api/sharpbetting-picks)

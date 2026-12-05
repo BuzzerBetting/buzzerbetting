@@ -558,6 +558,8 @@ try { db.exec(`ALTER TABLE bet365_sot_odds ADD COLUMN bk_updated_at TEXT`); } ca
 try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN checked_at TEXT`); } catch (e) { /* already exists */ }
 // Per-season own-record chances (JSON [this, last, before]) for the Calc +EV history criteria (2026-12-05).
 try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN hist_p TEXT`); } catch (e) { /* already exists */ }
+// FotMob player id, for the last-5 dots under the player (2026-12-05).
+try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN sel_id TEXT`); } catch (e) { /* already exists */ }
 db.exec(`
 CREATE TABLE IF NOT EXISTS locked_fund_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
