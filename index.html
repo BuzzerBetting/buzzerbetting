@@ -9218,6 +9218,7 @@ async function fetchBtDetailPage() {
     plEl.textContent = (s.totalPl>=0?'+':'-')+'£'+Math.abs(s.totalPl).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
     plEl.style.color = s.totalPl>=0?'var(--green)':'var(--red)';
     renderBtDetailSources(s.bySource);
+    if (btDetailType === 'Racing Bot') rbNextExport(); // also after settling one by hand
 
     if (!s.count) { tableWrap.innerHTML = '<div style="padding:24px;color:var(--text3);font-size:13px">No bets recorded yet for this type.</div>'; document.getElementById('bt-detail-legend').style.display = 'none'; return; }
     if (!bets.length) { tableWrap.innerHTML = '<div style="padding:24px;color:var(--text3);font-size:13px">No bets on this page.</div>'; return; }
@@ -13556,12 +13557,25 @@ function updateRacingBotPanel(key) {
   if (key !== 'Racing Bot') return;
   rbCsv = '';
   wrap.innerHTML = '<div class="card card-pad" style="margin-bottom:16px">' +
-    '<div class="sec-title" style="margin:0 0 8px;font-size:16px"><i class="ti ti-file-import"></i> Import bot export</div>' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px"><div class="sec-title" style="margin:0;font-size:16px"><i class="ti ti-file-import"></i> Import bot export</div><div id="rb-next" style="display:none;background:var(--blue-bg);color:var(--blue);border-radius:var(--radius);padding:8px 12px;font-size:13px"></div></div>' +
     '<div style="font-size:12px;color:var(--text2);margin-bottom:10px">Choose the CSV file, or paste its contents with the header line. Exports can overlap: rows already imported are not added again, they only get their results filled in.</div>' +
     '<input type="file" id="rb-file" accept=".csv,text/csv" onchange="rbReadFile(this)" style="margin-bottom:8px;font-family:inherit">' +
     '<textarea id="rb-text" rows="3" placeholder="...or paste here" oninput="rbSetCsv(this.value)" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11.5px;padding:8px;border:.5px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text)"></textarea>' +
     '<div style="display:flex;gap:8px;margin-top:10px"><button class="add-btn" onclick="rbRun(false)">Preview</button><button class="add-btn" id="rb-import" onclick="rbRun(true)" disabled>Import</button></div>' +
     '<div id="rb-result" style="margin-top:10px;font-size:13px"></div></div>';
+  rbNextExport();
+}
+// Which day to run the next export from, so it covers everything still unsettled.
+async function rbNextExport() {
+  let d;
+  try { d = await ledgerApi('racing-bot/next-export'); } catch (e) { return; }
+  const el = document.getElementById('rb-next');
+  if (!el || !d.ok) return;
+  el.style.display = d.from ? 'block' : 'none';
+  if (!d.from) return;
+  const day = new Date(d.from).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/London' });
+  el.innerHTML = '<i class="ti ti-calendar"></i> Run your next export from <b>' + escapeHtml(day) + '</b><div style="font-size:11.5px;margin-top:2px">' +
+    (d.open ? d.open + ' bet' + (d.open === 1 ? '' : 's') + ' still unsettled, oldest: ' + escapeHtml((d.oldest.runner || '') + ', ' + (d.oldest.race || '')) : 'Everything is settled; this is the day of your latest bet.') + '</div>';
 }
 function rbSetCsv(text) {
   rbCsv = text;

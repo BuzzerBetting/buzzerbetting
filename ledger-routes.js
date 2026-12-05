@@ -1483,6 +1483,17 @@ router.post('/racing-bot/import', requireAdmin, (req, res) => {
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 
+// GET /api/ledger/racing-bot/next-export — which day the next bot export must start from: the day the
+// oldest still-open bet was placed (the bot files rows by placing day), else the newest bet's day.
+router.get('/racing-bot/next-export', requireAdmin, (req, res) => {
+  try {
+    const open = db.prepare(`SELECT date, fields FROM bets WHERE bet_type = 'Racing Bot' AND result = 'open' ORDER BY date, id`).all();
+    const last = db.prepare(`SELECT MAX(date) d FROM bets WHERE bet_type = 'Racing Bot'`).get().d;
+    const f = open.length ? JSON.parse(open[0].fields) : null;
+    res.json({ ok: true, open: open.length, from: open.length ? open[0].date : last, oldest: f ? { race: f.Race, runner: f.Runner } : null });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+
 // POST /api/ledger/bets/backlay — dedicated creation route for the "Back & Lay" bet type.
 // Unlike every other bet type, this has two independent groups of legs (backing accounts at
 // the bookie, laying accounts at the exchange), each with its OWN odds — and lay legs also
