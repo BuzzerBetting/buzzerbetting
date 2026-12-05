@@ -7,9 +7,9 @@
 // them from https://www.fotmob.com/_next/static/chunks/pages/_app-*.js (search "x-mas").
 const crypto = require('crypto');
 
-const FOO = 'production:2597dd6a101388eab506c0a21fa1a8c8677a7f0a';
-const BUILD_TIME = '1796195422075';
-const SECRET = '19e9574a16319875954fa233bf21638ba864929fcb1ddc163865e760429f692e';
+const FOO = 'production:edf0a35fc44505537e6c0141bc19582a03ffb240';
+const BUILD_TIME = '1796391363542';
+const SECRET = 'b0373f4d0743707732472d658ccc12ff7577eca80b90710e21b9b814883c99ea';
 
 function xMas(url, nowMs = Date.now()) {
   const u = url.replace(/^https?:\/\/(www\.)?fotmob\.com/i, '');
