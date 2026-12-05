@@ -18729,6 +18729,13 @@ async function initSharpMulti() {
   sel.value = books.includes(cur) ? cur : (books.includes('Paddy Power') ? 'Paddy Power' : '__best');
   smTypeBuild();
   document.getElementById('sm-placed-wrap').style.display = smTicksOnly() ? 'none' : '';
+  // 2026-12-05 (user): Chester starts on 2 pounds a line, everyone else on 3. Set once per login, so a stake typed since is kept.
+  const unitIn = document.getElementById('sm-unit');
+  if (unitIn.dataset.user !== CURRENT_USERNAME) {
+    unitIn.dataset.user = CURRENT_USERNAME;
+    SM_ADV_LINE = CURRENT_USERNAME === 'Chester' ? 2 : 3;
+    unitIn.value = SM_ADV_LINE;
+  }
   await smLoadPlaced();
   smRefreshPool();
   smUpdateStake();
