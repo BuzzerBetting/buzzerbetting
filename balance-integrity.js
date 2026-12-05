@@ -183,7 +183,7 @@ function checkBetPls() {
       const odds = typeof f.Odds === 'number' ? f.Odds : (typeof f['Back Odds'] === 'number' ? f['Back Odds'] : null);
       // Casino, Back & Lay (each leg has its own odds) and Winnings-entry sheets have no single
       // stake × odds answer to check against.
-      const checkable = odds > 1 && b.total_stake > 0 && !/casino/i.test(b.bet_type) && b.bet_type !== 'Back & Lay' && f.Winnings === undefined;
+      const checkable = odds > 1 && b.total_stake > 0 && !/casino/i.test(b.bet_type) && b.bet_type !== 'Back & Lay' && b.bet_type !== 'Racing Bot' && f.Winnings === undefined;
       if (!checkable) { mark.run(b.id, b.pl, 1); continue; }
       const stake = b.total_stake;
       const cands = validPls(stake, odds, f['Bet Type'] === 'Free Bet');

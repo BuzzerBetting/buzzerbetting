@@ -57,7 +57,7 @@ function legCommitted(leg) {
 const HARDCODED_BUZZER_TYPES = [
   'Value', 'Keithbot', 'Dogs + Horses', 'BB Horse', 'BB Golf', 'American Props', 'Freeze',
   'Ninja Golf BFEX', 'Corners', 'Offers (Personal)', 'Other Bets', 'Casino (Personal)', 'Back & Lay',
-  'Viper Horse', 'Goal SOT Methods', 'Grosvenor', 'Outliers'
+  'Viper Horse', 'Goal SOT Methods', 'Grosvenor', 'Outliers', 'Racing Bot'
 ];
 const HARDCODED_ASSISTANT_TYPES = ['Discord', 'BB - RTP', 'BB - BT', 'Casino', 'Offers (VA)', 'Dogs + Horses (VA)', 'Viper Horse (VA)',
   'Goal SOT Methods (VA)'];
@@ -1470,6 +1470,16 @@ router.post('/bets', (req, res) => {
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
     const betLegs = db.prepare(`SELECT * FROM bet_legs WHERE bet_id = ?`).all(betId);
     res.json({ ok: true, bet: { ...bet, fields: JSON.parse(bet.fields), legs: betLegs } });
+  } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
+// POST /api/ledger/racing-bot/import — body: { csv, commit }. The 247 Auto Bettor export; without
+// commit it only reports what would happen. See racing-bot-import.js.
+router.post('/racing-bot/import', requireAdmin, (req, res) => {
+  try {
+    const { csv, commit } = req.body || {};
+    if (!csv || typeof csv !== 'string') return res.status(400).json({ ok: false, error: 'csv required' });
+    res.json({ ok: true, committed: commit === true, ...require('./racing-bot-import').importCsv(db, csv, commit === true) });
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 

@@ -1031,6 +1031,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     </div>
 
     <div id="dogbot-catcher-wrap" style="display:none"></div>
+    <div id="racing-bot-wrap" style="display:none"></div>
     <div id="bets-tracker-wrap"></div>
 
     <!-- Viper Horses bespoke view (Singles/Doubles/Trebles/4-Folds + screenshot filing) —
@@ -3774,6 +3775,8 @@ const BET_TYPE_CONFIG = {
                         note:'Fair odds aren\u2019t captured here — this bet is priced at the off (BFEX SP), so EV is calculated at settlement, not at entry.' },
   'Dogs + Horses (VA)': { layout:'standard', bookie:true, bookieFieldKey:'Bookie', fields:[{key:'Race',label:'Race',type:'text'},{key:'Horse/Trap',label:'Horse / trap',type:'text'},{key:'Each-Way',label:'Each-way?',type:'checkbox',revealsField:'Terms'},{key:'Terms',label:'Each-way terms (e.g. 1/5)',type:'text',hiddenUnless:'Each-Way'}], oddsMode:'blendedProfit',
                         note:'Fair odds aren\u2019t captured here — this bet is priced at the off (BFEX SP), so EV is calculated at settlement, not at entry.' },
+  // Racing Bot (2026-12-05) — filled from the 247 Auto Bettor CSV export (rbImport), not the add form.
+  'Racing Bot':       { layout:'standard', bookie:true, bookieFieldKey:'Bookie', fields:[{key:'Race',label:'Race',type:'text'},{key:'Runner',label:'Runner',type:'text'}], oddsMode:'blendedProfit' },
   'Corners':          { layout:'standard', bookie:true, bookieFieldKey:'Bookie', fields:[{key:'Team',label:'Team',type:'text'},{key:'Assist',label:'Assist',type:'text'},{key:'Scorer',label:'Scorer',type:'text'}], oddsMode:'blendedProfit' },
   // Goal SOT Methods — the bets actually taken off the Calculated +EV page, so the columns
   // mirror that page's row: Match / Market / Selection / the AGS-or-SOT fair the method fair
@@ -3900,6 +3903,7 @@ const BET_TYPE_GROUPS = {
     {key:'Value', label:'Value'},
     {key:'Keithbot', label:'Keithbot'},
     {key:'Dogs + Horses', label:'Dogs + Horses DogBot'},
+    {key:'Racing Bot', label:'Racing Bot Tracker'},
     {key:'BB Horse', label:'BB Horses'},
     {key:'BB Golf', label:'BB Golf'},
     {key:'American Props', label:'American Props'},
@@ -8521,6 +8525,7 @@ const BET_TRACKING_GROUPS = {
     {key:'Value', label:'Value'},
     {key:'Keithbot', label:'KeithBot'},
     {key:'Dogs + Horses', label:'Dogs + Horses DogBot'},
+    {key:'Racing Bot', label:'Racing Bot Tracker'},
     {key:'BB Horse', label:'BB Horses'},
     {key:'BB Golf', label:'BB Golf'},
     {key:'American Props', label:'American Props'},
@@ -9117,7 +9122,8 @@ function onBetsTypeChange() {
   // tabs) rendered into #bets-viper-wrap instead of the generic add-form + tracker.
   const viperGroup = VIPER_TYPE_KEYS[key];
   const isViper = !!viperGroup;
-  document.getElementById('bets-add-card').style.display = isViper ? 'none' : '';
+  document.getElementById('bets-add-card').style.display = (isViper || key === 'Racing Bot') ? 'none' : '';
+  updateRacingBotPanel(key);
   document.getElementById('bets-tracker-wrap').style.display = isViper ? 'none' : '';
   document.getElementById('bets-viper-wrap').style.display = isViper ? 'block' : 'none';
   if (isViper) updateDogbotCatcherVisibility('');
@@ -9611,7 +9617,7 @@ async function submitBtAddAccountBackLay() {
 let btSettleContext = null; // { betId, refreshFn }
 let btSettleResult = null;
 
-const EACH_WAY_BET_TYPES = ['Dogs + Horses', 'Dogs + Horses (VA)', 'BB Horse', 'BB Golf', 'BB - RTP'];
+const EACH_WAY_BET_TYPES = ['Dogs + Horses', 'Dogs + Horses (VA)', 'BB Horse', 'BB Golf', 'BB - RTP', 'Racing Bot'];
 
 const BET_TYPE_TOGGLE_TABS = ['Offers (Personal)', 'Offers (VA)', 'Other Bets'];
 
@@ -9628,7 +9634,7 @@ function openBtSettleModal(betId, currentResult, currentPl, refreshFn, stake, od
   document.getElementById('bt-delete-msg').innerHTML = '';
   resetBtDeleteButton();
   const bfexWrap = document.getElementById('bt-settle-bfex-wrap');
-  const isDogbot = betType === 'Dogs + Horses' || betType === 'Dogs + Horses (VA)';
+  const isDogbot = betType === 'Dogs + Horses' || betType === 'Dogs + Horses (VA)' || betType === 'Racing Bot';
   bfexWrap.style.display = isDogbot ? 'block' : 'none';
   document.getElementById('bt-settle-bfex').value = (currentBfexSp !== undefined && currentBfexSp !== null) ? currentBfexSp : '';
   const betTypeWrap = document.getElementById('bt-settle-bettype-wrap');
@@ -9908,7 +9914,7 @@ async function submitBtSettle() {
   msgEl.innerHTML = '<span style="color:var(--text2)">Saving…</span>';
   try {
     const extraFields = {};
-    if (btSettleContext.betType === 'Dogs + Horses' || btSettleContext.betType === 'Dogs + Horses (VA)') {
+    if (btSettleContext.betType === 'Dogs + Horses' || btSettleContext.betType === 'Dogs + Horses (VA)' || btSettleContext.betType === 'Racing Bot') {
       const bfexVal = parseFloat(document.getElementById('bt-settle-bfex').value);
       if (!isNaN(bfexVal)) extraFields['BFEX SP'] = bfexVal;
     }
@@ -13538,6 +13544,62 @@ function dbcLsKey(kind) { return 'dbc:' + kind + ':' + dbcType; }
 function dbcLoadDismissed() { try { return new Set(JSON.parse(localStorage.getItem(dbcLsKey('dismissed')) || '[]')); } catch (e) { return new Set(); } }
 function dbcSaveDismissed(set) { try { localStorage.setItem(dbcLsKey('dismissed'), JSON.stringify([...set].slice(-5000))); } catch (e) {} }
 function dbcSaveUnmatched() { try { localStorage.setItem(dbcLsKey('unmatched'), JSON.stringify(dbcUnmatched)); } catch (e) {} }
+
+// ---- Racing Bot Tracker import (2026-12-05) ----
+// Choose (or paste) the 247 Auto Bettor CSV export, Preview, then Import. Overlapping exports are
+// safe: the server remembers every row (racing-bot-import.js) and only settles ones it already has.
+let rbCsv = '';
+function updateRacingBotPanel(key) {
+  const wrap = document.getElementById('racing-bot-wrap');
+  if (!wrap) return;
+  wrap.style.display = key === 'Racing Bot' ? 'block' : 'none';
+  if (key !== 'Racing Bot') return;
+  rbCsv = '';
+  wrap.innerHTML = '<div class="card card-pad" style="margin-bottom:16px">' +
+    '<div class="sec-title" style="margin:0 0 8px;font-size:16px"><i class="ti ti-file-import"></i> Import bot export</div>' +
+    '<div style="font-size:12px;color:var(--text2);margin-bottom:10px">Choose the CSV file, or paste its contents with the header line. Exports can overlap: rows already imported are not added again, they only get their results filled in.</div>' +
+    '<input type="file" id="rb-file" accept=".csv,text/csv" onchange="rbReadFile(this)" style="margin-bottom:8px;font-family:inherit">' +
+    '<textarea id="rb-text" rows="3" placeholder="...or paste here" oninput="rbSetCsv(this.value)" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11.5px;padding:8px;border:.5px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text)"></textarea>' +
+    '<div style="display:flex;gap:8px;margin-top:10px"><button class="add-btn" onclick="rbRun(false)">Preview</button><button class="add-btn" id="rb-import" onclick="rbRun(true)" disabled>Import</button></div>' +
+    '<div id="rb-result" style="margin-top:10px;font-size:13px"></div></div>';
+}
+function rbSetCsv(text) {
+  rbCsv = text;
+  document.getElementById('rb-import').disabled = true;
+  document.getElementById('rb-result').innerHTML = '';
+}
+async function rbReadFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  document.getElementById('rb-text').value = '';
+  rbSetCsv(await f.text());
+  rbRun(false);
+}
+async function rbRun(commit) {
+  const out = document.getElementById('rb-result');
+  const btn = document.getElementById('rb-import');
+  if (!rbCsv.trim()) { out.innerHTML = '<span style="color:var(--red)">Choose the file or paste the export first.</span>'; return; }
+  btn.disabled = true;
+  out.innerHTML = '<span style="color:var(--text2)">' + (commit ? 'Importing…' : 'Checking…') + '</span>';
+  let d;
+  try { d = await ledgerApi('racing-bot/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csv: rbCsv, commit }) }); }
+  catch (e) { d = { ok: false, error: 'Could not reach the server. Preview again before retrying - a repeat import cannot double up.' }; }
+  if (!d.ok) { out.innerHTML = '<span style="color:var(--red)">' + escapeHtml(d.error || 'Failed') + '</span>'; return; }
+  const money = v => (v < 0 ? '-' : '') + '£' + Math.abs(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ignored = Object.entries(d.ignored || {}).map(([k, n]) => n + ' ' + k).join(', ');
+  const missing = Object.entries(d.missingAccounts || {});
+  const will = commit ? '' : 'would be ';
+  out.innerHTML =
+    '<div style="font-weight:600;color:' + (commit ? 'var(--green)' : 'var(--text)') + '">' + (commit ? 'Imported.' : 'Preview — nothing saved yet.') + '</div>' +
+    '<div>' + d.added + ' new bets ' + will + 'added (' + d.addedOpen + ' still open, ' + money(d.stakeAdded) + ' staked) · ' + d.settled + ' open bets ' + will + 'settled' + (d.corrected ? ' · ' + d.corrected + ' results ' + will + 'corrected' : '') + ' · ' + d.unchanged + ' already up to date</div>' +
+    '<div>P/L ' + (commit ? 'change' : 'from this import') + ': <b style="color:' + (d.plChange >= 0 ? 'var(--green)' : 'var(--red)') + '">' + money(d.plChange) + '</b> · ' + d.openOnSheet + ' open on the sheet' + (commit ? ' now' : ' afterwards') + '</div>' +
+    (d.accounts.length ? '<div style="margin-top:6px">' + d.accounts.map(a => escapeHtml(a.code + ' ' + a.bookie) + ': balance ' + money(a.before) + ' → <b>' + money(a.after) + '</b>').join('<br>') + '</div>' : '') +
+    (missing.length ? '<div style="margin-top:6px;color:var(--red)">Not imported — account not in the ledger: ' + missing.map(([k, n]) => escapeHtml(k) + ' (' + n + ' bets)').join(', ') + '. Add it, then import the same file again.</div>' : '') +
+    ((d.problems || []).length ? '<div style="margin-top:6px;color:var(--amber)">' + d.problems.slice(0, 8).map(escapeHtml).join('<br>') + (d.problems.length > 8 ? '<br>…and ' + (d.problems.length - 8) + ' more' : '') + '</div>' : '') +
+    '<div style="margin-top:6px;color:var(--text3);font-size:12px">' + d.placed + ' placed rows of ' + d.rows + (ignored ? ' · ignored (no bet placed): ' + escapeHtml(ignored) : '') + (d.deleted ? ' · ' + d.deleted + ' rows skipped because you deleted those bets' : '') + '</div>';
+  btn.disabled = commit || !(d.added || d.settled || d.corrected);
+  if (commit) { loadBetTrackingDetail(); refreshBetsPageAccounts(); }
+}
 
 function updateDogbotCatcherVisibility(key) {
   const wrap = document.getElementById('dogbot-catcher-wrap');
