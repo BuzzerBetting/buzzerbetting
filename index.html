@@ -4129,8 +4129,8 @@ function renderNotifList() {
     return;
   }
   el.innerHTML = NOTIF_LATEST.map(n => {
-    const icon = n.type === 'lineup' ? 'ti-clipboard-check' : 'ti-checklist';
-    const col = n.type === 'lineup' ? 'var(--green)' : 'var(--amber)';
+    const icon = n.type === 'lineup' ? 'ti-clipboard-check' : n.type === 'system' ? 'ti-alert-triangle' : 'ti-checklist';
+    const col = n.type === 'lineup' ? 'var(--green)' : n.type === 'system' ? 'var(--red)' : 'var(--amber)';
     return `<div style="display:flex;gap:10px;padding:8px 10px">
       <i class="ti ${icon}" style="color:${col};font-size:15px;margin-top:1px;flex-shrink:0"></i>
       <div style="min-width:0">

@@ -1,4 +1,4 @@
-const { fotmobHeaders } = require('../../fotmob-xmas');
+const { fotmobHeaders, loadFotmobValues } = require('../../fotmob-xmas');
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Content-Type': 'application/json'
@@ -12,6 +12,7 @@ const FOTMOB_HEADERS = {
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  await loadFotmobValues(); // on Netlify: the header values the DO server last fetched
 
   const { matchId } = event.queryStringParameters || {};
   if (!matchId) return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: false, error: 'matchId required' }) };

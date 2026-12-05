@@ -1,4 +1,4 @@
-const { fotmobHeaders } = require('../../fotmob-xmas');
+const { fotmobHeaders, loadFotmobValues } = require('../../fotmob-xmas');
 // Last-resort default — used only if the DO server's league list can't be fetched (down,
 // misconfigured LEDGER_API_KEY, etc.), so Today's Matches degrades gracefully instead of
 // showing nothing. Under normal operation the live list always comes from the DB via
@@ -51,6 +51,7 @@ async function fetchLeagueIds() {
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  await loadFotmobValues(); // on Netlify: the header values the DO server last fetched
 
   const date = event.queryStringParameters?.date || todayStr();
   const dateFormatted = `${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)}`;

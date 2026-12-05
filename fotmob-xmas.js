@@ -2,19 +2,55 @@
 // header = base64( JSON{ body:{url, code, foo, buildTime}, signature } )
 // signature = MD5( JSON(body) + SECRET ).toUpperCase()
 // `url` is the site-relative path+query ("/api/data/matches?date=..."), as the browser sends it.
-// FOO / BUILD_TIME / SECRET are baked into FotMob's JS and change on each site deploy;
-// if requests start returning 401 with x-mas-rejected: build-too-old / bad-signature, re-extract
-// them from https://www.fotmob.com/_next/static/chunks/pages/_app-*.js (search "x-mas").
+//
+// FOO / BUILD_TIME / SECRET are baked into FotMob's JS and change when they redeploy. Since
+// 2026-12-05 the DO server re-extracts them itself (fotmob-refresh.js) into data/fotmob_xmas.json,
+// which this file and oc-scraper/oc/fotmob_xmas.py both read. The constants below are only the
+// fallback. Netlify has no data file, so its functions call loadFotmobValues() to ask the DO server.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
-const FOO = 'production:edf0a35fc44505537e6c0141bc19582a03ffb240';
-const BUILD_TIME = '1796391363542';
-const SECRET = 'b0373f4d0743707732472d658ccc12ff7577eca80b90710e21b9b814883c99ea';
+const BUILT_IN = {
+  foo: 'production:edf0a35fc44505537e6c0141bc19582a03ffb240',
+  buildTime: '1796391363542',
+  secret: 'b0373f4d0743707732472d658ccc12ff7577eca80b90710e21b9b814883c99ea'
+};
+const VALUES_PATH = path.join(__dirname, 'data', 'fotmob_xmas.json');
+const DO_HOST = process.env.LEDGER_DO_HOST || '178.128.40.248';
+const DO_PORT = process.env.LEDGER_DO_PORT ? Number(process.env.LEDGER_DO_PORT) : 3000;
 
-function xMas(url, nowMs = Date.now()) {
+function validValues(v) {
+  return !!v && /^production:[0-9a-f]{40}$/.test(v.foo) && /^\d{13}$/.test(v.buildTime) && /^[0-9a-f]{32,128}$/.test(v.secret);
+}
+// The later FotMob build wins, so a hand-updated BUILT_IN beats a stale file and vice versa.
+const newer = (a, b) => (validValues(b) && Number(b.buildTime) > Number(a.buildTime) ? b : a);
+
+let fileCache = { mtime: 0, v: null }, remote = null, remoteAt = 0;
+
+function currentValues() {
+  try {
+    const mtime = fs.statSync(VALUES_PATH).mtimeMs;
+    if (mtime !== fileCache.mtime) fileCache = { mtime, v: JSON.parse(fs.readFileSync(VALUES_PATH, 'utf8')) };
+  } catch (_) { /* no file yet (or on Netlify) */ }
+  return newer(newer(BUILT_IN, fileCache.v), remote);
+}
+
+// For code running away from the DO server: pick up its values (at most every 5 minutes, never throws).
+async function loadFotmobValues() {
+  if (fs.existsSync(VALUES_PATH) || Date.now() - remoteAt < 5 * 60 * 1000) return;
+  remoteAt = Date.now();
+  try {
+    const r = await fetch(`http://${DO_HOST}:${DO_PORT}/api/fotmob-values`, { signal: AbortSignal.timeout(2500) });
+    const d = await r.json();
+    if (validValues(d && d.values)) remote = d.values;
+  } catch (_) { /* keep what we have */ }
+}
+
+function xMas(url, nowMs = Date.now(), values = currentValues()) {
   const u = url.replace(/^https?:\/\/(www\.)?fotmob\.com/i, '');
-  const body = { url: u, code: nowMs, foo: FOO, buildTime: BUILD_TIME };
-  const signature = crypto.createHash('md5').update(JSON.stringify(body) + SECRET).digest('hex').toUpperCase();
+  const body = { url: u, code: nowMs, foo: values.foo, buildTime: values.buildTime };
+  const signature = crypto.createHash('md5').update(JSON.stringify(body) + values.secret).digest('hex').toUpperCase();
   return Buffer.from(JSON.stringify({ body, signature }), 'utf8').toString('base64');
 }
 
@@ -25,4 +61,4 @@ function fotmobHeaders(url, extra = {}) {
   return { 'User-Agent': UA, 'Accept': 'application/json', 'Referer': 'https://www.fotmob.com/', 'x-mas': xMas(url), ...extra };
 }
 
-module.exports = { xMas, fotmobHeaders };
+module.exports = { xMas, fotmobHeaders, currentValues, loadFotmobValues, validValues, VALUES_PATH, UA };

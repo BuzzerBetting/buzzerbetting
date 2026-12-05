@@ -625,4 +625,4 @@ function startDiscordAlerts() {
   console.log('[discord] bet alerts notifier scheduled (every 60s)');
 }
 
-module.exports = { startDiscordAlerts, sendTest, validWebhook, maskWebhook, isDeadStatus, DISCORD_EDGES, _tick: tick, _betLine: betLine };
+module.exports = { startDiscordAlerts, sendTest, validWebhook, maskWebhook, isDeadStatus, DISCORD_EDGES, _tick: tick, _betLine: betLine, _post: postWebhook };
