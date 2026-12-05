@@ -19806,7 +19806,10 @@ function renderBaOutliersSubtabs(){
 // MARKET_LABELS values exactly. Persisted so the filter sticks across visits; defaults to
 // every market on (opt-out, not opt-in — a market added here later shows up by default).
 // Header/OTB goal removed 2026-10-23 (user): they only ever belong on Calculated +EV.
-const OUTLIERS_ALL_MARKETS = ['AGS', 'First scorer', 'Cards', 'SOT', 'Assist', 'Shots 1+', 'Shots 2+', 'Shots 3+'];
+// Fouls / Fouls Won / Tackles (2026-12-05, user): trial markets, big competitions only, within 24h of kickoff.
+// Shown and paper-logged; not posted to Discord yet.
+const OUTLIERS_PROPS_MARKETS = ['Fouls', 'Fouls Won', 'Tackles'].flatMap(m => [1, 2, 3].map(n => `${m} ${n}+`));
+const OUTLIERS_ALL_MARKETS = ['AGS', 'First scorer', 'Cards', 'SOT', 'Assist', 'Shots 1+', 'Shots 2+', 'Shots 3+', ...OUTLIERS_PROPS_MARKETS];
 // Markets that existed before 'bb_outliers_markets_seen' was tracked — a saved selection from
 // back then only speaks for these, so anything newer still defaults to on.
 const OUTLIERS_ORIGINAL_MARKETS = ['AGS', 'First scorer', 'Cards', 'SOT', 'Assist', 'Header', 'OTB'];
@@ -19915,7 +19918,8 @@ function olMinsLine(r){
   if (r.expMins == null) return '';
   const short = r.onBench || r.expMins < 70;
   const recent = Array.isArray(r.recentMins) ? r.recentMins.map((m, i) => (r.recentStarted && !r.recentStarted[i]) ? `${m}s` : `${m}`).join(', ') : '';
-  const tip = `Expected ${r.expMins} mins = average of his last ${r.expMinsBasis} ${r.onBench ? 'sub appearances (confirmed on the bench)' : 'starts'}. Recent games, newest first (s = off the bench): ${recent}. ${Math.round((r.subShare || 0) * 100)}% of his recent minutes came off the bench, where players shoot ~1.9x as often per minute, so those minutes are discounted in his per-90 rate.${r.perMatchFair != null ? ` Old per-appearance record fair: ${Number(r.perMatchFair).toFixed(2)}.` : ''}`;
+  const props = /^(Fouls|Tackles)/.test(r.market || '');
+  const tip = props ? `Expected ${r.expMins} mins = average of the last ${r.expMinsBasis} ${r.onBench ? 'sub appearances (confirmed on the bench)' : 'starts'}. Recent games, newest first (s = off the bench): ${recent}.` : `Expected ${r.expMins} mins = average of his last ${r.expMinsBasis} ${r.onBench ? 'sub appearances (confirmed on the bench)' : 'starts'}. Recent games, newest first (s = off the bench): ${recent}. ${Math.round((r.subShare || 0) * 100)}% of his recent minutes came off the bench, where players shoot ~1.9x as often per minute, so those minutes are discounted in his per-90 rate.${r.perMatchFair != null ? ` Old per-appearance record fair: ${Number(r.perMatchFair).toFixed(2)}.` : ''}`;
   return `<div style="font-weight:400;font-size:11.5px;color:${short ? 'var(--amber)' : 'var(--text3)'};margin-top:1px" title="${escapeHtml(tip)}">Exp ${r.expMins} mins${r.onBench ? ' (bench)' : ''} · recent ${escapeHtml(recent)}</div>`;
 }
 function olTeamAdjFairCell(r){
@@ -19978,7 +19982,7 @@ function renderBaOutliers(){
     <td style="font-size:12px;color:var(--text2);white-space:nowrap">${escapeHtml(r.kickoff || '')}</td>
     <td style="font-size:12.5px">${escapeHtml(r.match || '')}</td>
     <td style="font-size:12px;color:var(--text2)">${escapeHtml(r.market || '')}</td>
-    <td style="font-weight:500">${escapeHtml(r.selection || '')}${r.playerStats ? `<div style="font-weight:400;font-size:11.5px;color:var(--text3);margin-top:2px" title="FotMob, current + previous two seasons, all competitions">${escapeHtml(r.playerStats)}</div>` : ''}${gvLast5(r)}${olMinsLine(r)}${olTeamLine(r)}</td>
+    <td style="font-weight:500">${escapeHtml(r.selection || '')}${r.playerStats ? `<div style="font-weight:400;font-size:11.5px;color:var(--text3);margin-top:2px" title="${/^(Fouls|Tackles)/.test(r.market || '') ? 'FotMob match stats we hold, about the last 13 months' : 'FotMob, current + previous two seasons, all competitions'}">${escapeHtml(r.playerStats)}</div>` : ''}${gvLast5(r)}${olMinsLine(r)}${olTeamLine(r)}</td>
     <td class="r tn" style="font-weight:600;color:var(--green)">${r.topPrice != null ? Number(r.topPrice).toFixed(2) : '—'} <span style="color:var(--text3);font-size:11px">(${escapeHtml(ocBookieShort(r.topBook))})</span>${r.topFresh === false ? ' <i class="ti ti-clock-exclamation" title="This price has not moved in a while — worth checking it is still current" style="color:var(--amber)"></i>' : ''}</td>
     <td class="r tn" style="color:var(--text2)">${r.nextPrice != null ? Number(r.nextPrice).toFixed(2) : '—'} <span style="color:var(--text3);font-size:11px">(${escapeHtml(ocBookieShort(r.nextBook))})</span>${r.nextFresh === false ? ' <i class="ti ti-clock-exclamation" title="This price has not moved in a while — worth checking it is still current" style="color:var(--amber)"></i>' : ''}</td>
     ${olTeamAdjFairCell(r)}
