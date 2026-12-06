@@ -687,22 +687,23 @@ async function fetchTvCard(q, appKey, session) {
   return out;
 }
 
-// action=market-card&q=Sending Off&name=Cards Sending Off?[&hours=48] (2026-12-06) — every football fixture
+// action=market-card&types=SENDING_OFF&name=Cards Sending Off?[&hours=48] (types = Betfair marketTypeCodes; q = textQuery only matches event names, not market names) (2026-12-06) — every football fixture
 // in the next `hours` that has a market called exactly `name`, with the market's runners in the same shape as
 // tv-card/darts-card (back/lay ladders, matched, traded ladder). One bulk call for oc-scraper's
 // sending_off_bfex_scan.py ("Cards Sending Off?" Yes/No) instead of a search per fixture; any other
 // per-match Betfair market (e.g. "Penalty Taken?") can reuse it.
-async function fetchMarketCard(q, name, hours, appKey, session) {
+async function fetchMarketCard(q, name, hours, appKey, session, dbg, types) {
   const now = Date.now(), end = now + hours * 3600e3, WINDOW = 12 * 3600e3;
   const want = String(name || '').trim().toLowerCase();
   const cats = [];
   for (let from = now; from < end; from += WINDOW) {
     const cat = await bfCall('listMarketCatalogue', {
-      filter: { eventTypeIds: [FOOTBALL_EVENT_TYPE_ID], textQuery: q,
+      filter: { eventTypeIds: [FOOTBALL_EVENT_TYPE_ID], ...(types ? { marketTypeCodes: types } : { textQuery: q }),
                 marketStartTime: { from: new Date(from).toISOString(), to: new Date(Math.min(end, from + WINDOW)).toISOString() } },
-      marketProjection: ['EVENT', 'RUNNER_DESCRIPTION', 'MARKET_START_TIME'], maxResults: 1000,
+      marketProjection: dbg ? ['EVENT', 'RUNNER_DESCRIPTION', 'MARKET_START_TIME', 'MARKET_DESCRIPTION'] : ['EVENT', 'RUNNER_DESCRIPTION', 'MARKET_START_TIME'], maxResults: dbg ? 100 : 1000,
     }, appKey, session);
-    for (const m of cat || []) if (String(m.marketName || '').trim().toLowerCase() === want && m.event) cats.push(m);
+    if (dbg) dbg.push({ from, returned: (cat || []).length, sample: (cat || []).slice(0, 5).map(m => m.marketName + ' | ' + (m.description && m.description.marketType)) });
+    for (const m of cat || []) if (String(m.marketName || '').trim().toLowerCase() === want && m.event) { cats.push(m); if (dbg) dbg.push({ found: m.marketName, type: m.description && m.description.marketType }); }
   }
   const books = {};
   for (let i = 0; i < cats.length; i += 8) {   // EX_BEST_OFFERS+EX_TRADED = 22/market, data-weight cap 200
@@ -891,10 +892,11 @@ async function runAction(action, params, appKey, session) {
     return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, count: events.length, events }) };
   }
   if (action === 'market-card') {
-    if (!params.q || !params.name) return { statusCode: 400, headers: CORS, body: JSON.stringify({ ok: false, error: 'q and name required' }) };
+    if (!params.name || !(params.q || params.types)) return { statusCode: 400, headers: CORS, body: JSON.stringify({ ok: false, error: 'name and (types or q) required' }) };
     const hours = Math.max(1, Math.min(72, parseFloat(params.hours) || 48));
-    const events = await fetchMarketCard(String(params.q), String(params.name), hours, appKey, session);
-    return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, count: events.length, events }) };
+    const dbg = params.debug ? [] : null;
+    const events = await fetchMarketCard(String(params.q || ''), String(params.name), hours, appKey, session, dbg, params.types ? String(params.types).split(',') : null);
+    return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, count: events.length, events, ...(dbg ? { debug: dbg } : {}) }) };
   }
   if (action === 'darts-card') {
     const hours = Math.max(1, Math.min(72, parseFloat(params.hours) || 24));
