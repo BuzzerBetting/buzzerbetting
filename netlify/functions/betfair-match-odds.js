@@ -687,6 +687,50 @@ async function fetchTvCard(q, appKey, session) {
   return out;
 }
 
+// action=market-card&q=Sending Off&name=Cards Sending Off?[&hours=48] (2026-12-06) — every football fixture
+// in the next `hours` that has a market called exactly `name`, with the market's runners in the same shape as
+// tv-card/darts-card (back/lay ladders, matched, traded ladder). One bulk call for oc-scraper's
+// sending_off_bfex_scan.py ("Cards Sending Off?" Yes/No) instead of a search per fixture; any other
+// per-match Betfair market (e.g. "Penalty Taken?") can reuse it.
+async function fetchMarketCard(q, name, hours, appKey, session) {
+  const now = Date.now(), end = now + hours * 3600e3, WINDOW = 12 * 3600e3;
+  const want = String(name || '').trim().toLowerCase();
+  const cats = [];
+  for (let from = now; from < end; from += WINDOW) {
+    const cat = await bfCall('listMarketCatalogue', {
+      filter: { eventTypeIds: [FOOTBALL_EVENT_TYPE_ID], textQuery: q,
+                marketStartTime: { from: new Date(from).toISOString(), to: new Date(Math.min(end, from + WINDOW)).toISOString() } },
+      marketProjection: ['EVENT', 'RUNNER_DESCRIPTION', 'MARKET_START_TIME'], maxResults: 1000,
+    }, appKey, session);
+    for (const m of cat || []) if (String(m.marketName || '').trim().toLowerCase() === want && m.event) cats.push(m);
+  }
+  const books = {};
+  for (let i = 0; i < cats.length; i += 8) {   // EX_BEST_OFFERS+EX_TRADED = 22/market, data-weight cap 200
+    const bk = await bfCall('listMarketBook', { marketIds: cats.slice(i, i + 8).map(m => m.marketId), priceProjection: { priceData: ['EX_BEST_OFFERS', 'EX_TRADED'] } }, appKey, session);
+    for (const b of bk || []) books[b.marketId] = b;
+  }
+  const events = {};
+  for (const m of cats) {
+    const b = books[m.marketId];
+    if (!b || b.status !== 'OPEN' || b.inplay) continue;
+    const ev = events[m.event.id] || (events[m.event.id] = { eventId: m.event.id, name: m.event.name, start: m.marketStartTime, markets: [] });
+    ev.markets.push({
+      marketId: m.marketId, marketName: m.marketName, totalMatched: b.totalMatched || 0,
+      runners: (m.runners || []).map(r => {
+        const rb = (b.runners || []).find(x => x.selectionId === r.selectionId) || {};
+        return {
+          name: r.runnerName, marketId: m.marketId, selectionId: r.selectionId, handicap: Number(r.handicap || 0),
+          status: rb.status, totalMatched: rb.totalMatched ?? 0, lastPriceTraded: rb.lastPriceTraded ?? null,
+          back: (rb.ex?.availableToBack ?? []).slice(0, 3).map(p => ({ price: p.price, size: p.size })),
+          lay: (rb.ex?.availableToLay ?? []).slice(0, 3).map(p => ({ price: p.price, size: p.size })),
+          tradedLadder: tradedLadder(rb),
+        };
+      }),
+    });
+  }
+  return Object.values(events);
+}
+
 // ---- match-state (2026-12-01): the user's "Match State / Scoreline Model" Google Sheet, ported to match-state-model.js.
 // Prices Win Both Halves / Win Either Half / Win & Over X.5 for a team off Betfair's Correct Score + Half Time Score
 // grids and the team / 1st-half Over 1.5 lines (user: sheet-exact maths; quality gate = back/lay tightness, not
@@ -844,6 +888,12 @@ async function runAction(action, params, appKey, session) {
   if (action === 'match-state') return matchStateAction(params, appKey, session);
   if (action === 'tv-card') {
     const events = await fetchTvCard(String(params.q || 'Celebrity'), appKey, session);
+    return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, count: events.length, events }) };
+  }
+  if (action === 'market-card') {
+    if (!params.q || !params.name) return { statusCode: 400, headers: CORS, body: JSON.stringify({ ok: false, error: 'q and name required' }) };
+    const hours = Math.max(1, Math.min(72, parseFloat(params.hours) || 48));
+    const events = await fetchMarketCard(String(params.q), String(params.name), hours, appKey, session);
     return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, count: events.length, events }) };
   }
   if (action === 'darts-card') {

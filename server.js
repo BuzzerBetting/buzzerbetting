@@ -360,6 +360,19 @@ app.get('/api/celeb-bfex-ev', (req, res) => {
   }
 });
 
+// GET /api/sending-off-ev (2026-12-06) — Oddschecker "Sending Off In Match" bookmaker prices vs the BFEX
+// "Cards Sending Off?" fair, every football fixture; written by oc-scraper's sending_off_bfex_scan.py.
+const SENDING_OFF_EV_PATH = require('path').join(__dirname, 'oc-scraper', 'data', 'sending_off_ev_bets.json');
+app.get('/api/sending-off-ev', (req, res) => {
+  if (!fs.existsSync(SENDING_OFF_EV_PATH)) return res.json({ ok: true, updated: null, bets: [] });
+  try {
+    const payload = JSON.parse(fs.readFileSync(SENDING_OFF_EV_PATH, 'utf8'));
+    res.json({ ok: true, updated: payload.updated || null, bets: payload.bets || [] });
+  } catch (e) {
+    res.json({ ok: false, error: 'Failed reading sending_off_ev_bets.json: ' + e.message });
+  }
+});
+
 // GET /api/sharpbetting-picks (2026-12-01) — SharpBetting football value picks (one row per selection x bookmaker),
 // written by oc-scraper's sharpbetting_fetch.py. Feeds the SharpBetting Multis builder (Trixie/Yankee/Lucky 15).
 const SHARPBETTING_PICKS_PATH = require('path').join(__dirname, 'oc-scraper', 'data', 'sharpbetting_picks.json');
