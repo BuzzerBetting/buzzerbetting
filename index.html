@@ -2500,6 +2500,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
 
   <!-- panel: Oddschecker +EV -->
   <div id="view-oddschecker" class="ba-panel" style="display:none">
+    <div id="oc-ev-feed-warn" style="display:none;margin:0 0 10px;padding:9px 12px;border:0.5px solid var(--amber,#d9a400);border-radius:var(--radius);background:rgba(217,164,0,.12);font-size:12.5px;line-height:1.45"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <div class="smeta"><span class="pulse"></span><strong id="oc-ev-smeta-count" style="color:var(--green);font-weight:500">Loading…</strong>&nbsp;· <span id="oc-ev-smeta-refreshed"></span></div>
       <div data-sort-group="oc-ev" style="display:flex;border:0.5px solid var(--border);border-radius:var(--radius);overflow:hidden">
@@ -11127,6 +11128,26 @@ function mergeHorseDoubleDuplicates(bets){
   });
   return out;
 }
+// 2026-12-07 (user): tell the viewer when a bookie userscript tab has gone quiet (Chrome sleeps
+// background tabs), so a missing PricedUp/Sky horse feed isn't mistaken for "no boosts". Age comes
+// from the last scrape that had rows, so it can also mean the site genuinely had nothing posted;
+// only warned inside UK daytime when boosts normally exist.
+async function refreshFeedHealth(){
+  const el=document.getElementById('oc-ev-feed-warn');
+  if(!el)return;
+  try{
+    const d=await ledgerApi('feed-health');
+    const hr=Number(new Date().toLocaleString('en-GB',{timeZone:'Europe/London',hour:'2-digit',hour12:false}));
+    const stale=(d&&d.ok&&Array.isArray(d.feeds)&&hr>=8&&hr<23)?d.feeds.filter(f=>f.stale):[];
+    if(!stale.length){el.style.display='none';return;}
+    const ago=m=>m>=120?Math.round(m/60)+'h':m+' min';
+    const total=d.feeds.length;
+    el.innerHTML='<strong>Bookie feeds gone quiet:</strong> '+stale.map(f=>escapeHtml(f.name)+' (last posted '+ago(f.ageMin)+' ago)').join(', ')+'. '+
+      (stale.length===total?'Every feed has stopped, so the browser running the userscript tabs is probably asleep or closed.':"Wake that bookie’s tab (or turn off Memory Saver for it); until then its boosts won’t show here.")+
+      ' It can also just mean the bookie has nothing posted.';
+    el.style.display='block';
+  }catch(e){el.style.display='none';}
+}
 async function loadOddscheckerEV(){
   try{
     // Regular OC scan + Oddschecker Price Boosts +EV + PricedUp horse-racing Enhanced-Double
@@ -11140,7 +11161,7 @@ async function loadOddscheckerEV(){
     const SECONDARY_EV_FEEDS=[
       'oc-boost-ev','oc-pricedup-horse-ev','oc-pricedup-acca-ev','oc-paddypower-horse-ev',
       'oc-starsports-acca-ev','oc-dragonbet-acca-ev','oc-planetsportbet-acca-ev',
-      'oc-williamhill-acca-ev','oc-williamhill-tennis-acca-ev','oc-darts-boost-ev','oc-darts-bfex-ev','oc-celeb-bfex-ev','oc-sending-off-ev','oc-darts-bb-ev',
+      'oc-williamhill-acca-ev','oc-williamhill-tennis-acca-ev','oc-darts-boost-ev','oc-darts-bfex-ev','oc-celeb-bfex-ev','oc-sending-off-ev','oc-penalty-ev','oc-darts-bb-ev',
       'oc-starsports-horse-ev','oc-skybet-horse-ev','oc-skybet-football-acca-ev','oc-skybet-golf-ev',
       'oc-properbet-acca-ev','oc-properbet-horse-ev','oc-properbet-football-boost-ev',
       'oc-fairplay-boost-ev',
@@ -11171,6 +11192,7 @@ async function loadOddscheckerEV(){
     if(refEl)refEl.textContent=d.updated?`updated ${new Date(d.updated).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`:(d.ok?'no scan yet':'could not reach scanner');
     if(tagEl)tagEl.textContent=`${ocEvBets.length} bet${ocEvBets.length===1?'':'s'} today`;
     renderOddscheckerEV();
+    refreshFeedHealth();
     refreshNevBooks();
     if(BA_ACTIVE==='oc-ev')syncNevStatsToggle();
     return d.updated||null;

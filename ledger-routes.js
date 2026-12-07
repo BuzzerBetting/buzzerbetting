@@ -159,6 +159,7 @@ router.use((req, res, next) => {
       && !req.path.startsWith('/discord-webhook')
       && !req.path.startsWith('/oc-coverage-ignored')
       && !req.path.startsWith('/oc-learn-alias')
+      && !req.path.startsWith('/feed-health')
       && !req.path.startsWith('/ones-to-watch')
       && !req.path.startsWith('/bet365-sot')
       && !req.path.startsWith('/parse-bet365-sot')) {
@@ -5376,6 +5377,30 @@ function freshBoostRows(table, maxAgeMin) {
   const rows = db.prepare(`SELECT * FROM ${table} ORDER BY sport, group_title, selection`).all();
   return { rows, stale: false, scrapedAt: row.latest, ageMin: Math.round(ageMin) };
 }
+
+// GET /api/ledger/feed-health (2026-12-07, user: warn when a userscript tab has gone to sleep)
+// Age of the last successful scrape per Tampermonkey-fed bookie table. Empty scrapes are never
+// posted (the scripts only POST when they found rows), so "age" is time since the last scrape
+// that had rows. Feeds silent for >7 days are treated as retired and left out.
+const FEED_HEALTH_TABLES = [
+  ['PricedUp', 'pricedup_boosts', 45], ['Sky Bet', 'skybet_boosts', 90], ['Star Sports', 'starsports_boosts', 75],
+  ['ProperBet', 'properbet_boosts', 75], ['SportingBet', 'sportingbet_boosts', 75],
+  ['DragonBet', 'dragonbet_boosts', 75], ['Planet Sport Bet', 'planetsportbet_boosts', 75],
+];
+router.get('/feed-health', (req, res) => {
+  try {
+    const feeds = [];
+    for (const [name, table, warnAfterMin] of FEED_HEALTH_TABLES) {
+      let latest = null;
+      try { latest = db.prepare(`SELECT MAX(scraped_at) AS m FROM ${table}`).get().m; } catch (_) {}
+      if (!latest) continue;
+      const ageMin = Math.round((Date.now() - new Date(latest).getTime()) / 60000);
+      if (ageMin > 7 * 24 * 60) continue;
+      feeds.push({ name, lastPostAt: latest, ageMin, warnAfterMin, stale: ageMin > warnAfterMin });
+    }
+    res.json({ ok: true, feeds });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
 
 // GET /api/ledger/pricedup-boosts (no filter — this is one page's worth of rows, not per-match)
 router.get('/pricedup-boosts', (req, res) => {

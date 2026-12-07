@@ -373,6 +373,19 @@ app.get('/api/sending-off-ev', (req, res) => {
   }
 });
 
+// GET /api/penalty-ev (2026-12-07) — Oddschecker "Penalty In Match" bookmaker prices vs the BFEX
+// "Penalty Taken?" fair, every football fixture; written by oc-scraper's penalty_bfex_scan.py.
+const PENALTY_EV_PATH = require('path').join(__dirname, 'oc-scraper', 'data', 'penalty_ev_bets.json');
+app.get('/api/penalty-ev', (req, res) => {
+  if (!fs.existsSync(PENALTY_EV_PATH)) return res.json({ ok: true, updated: null, bets: [] });
+  try {
+    const payload = JSON.parse(fs.readFileSync(PENALTY_EV_PATH, 'utf8'));
+    res.json({ ok: true, updated: payload.updated || null, bets: payload.bets || [] });
+  } catch (e) {
+    res.json({ ok: false, error: 'Failed reading penalty_ev_bets.json: ' + e.message });
+  }
+});
+
 // GET /api/sharpbetting-picks (2026-12-01) — SharpBetting football value picks (one row per selection x bookmaker),
 // written by oc-scraper's sharpbetting_fetch.py. Feeds the SharpBetting Multis builder (Trixie/Yankee/Lucky 15).
 const SHARPBETTING_PICKS_PATH = require('path').join(__dirname, 'oc-scraper', 'data', 'sharpbetting_picks.json');
