@@ -5382,21 +5382,37 @@ function freshBoostRows(table, maxAgeMin) {
 // Age of the last successful scrape per Tampermonkey-fed bookie table. Empty scrapes are never
 // posted (the scripts only POST when they found rows), so "age" is time since the last scrape
 // that had rows. Feeds silent for >7 days are treated as retired and left out.
+// 2026-12-07 (user: "should be like 12 hours of dead-ness, not including 12 hours during the night"):
+// a feed is only stale after 12 hours of silence that fall OUTSIDE the UK night window 22:00-10:00.
 const FEED_HEALTH_TABLES = [
-  ['PricedUp', 'pricedup_boosts', 45], ['Sky Bet', 'skybet_boosts', 90], ['Star Sports', 'starsports_boosts', 75],
-  ['ProperBet', 'properbet_boosts', 75], ['SportingBet', 'sportingbet_boosts', 75],
-  ['DragonBet', 'dragonbet_boosts', 75], ['Planet Sport Bet', 'planetsportbet_boosts', 75],
+  ['PricedUp', 'pricedup_boosts'], ['Sky Bet', 'skybet_boosts'], ['Star Sports', 'starsports_boosts'],
+  ['ProperBet', 'properbet_boosts'], ['SportingBet', 'sportingbet_boosts'],
+  ['DragonBet', 'dragonbet_boosts'], ['Planet Sport Bet', 'planetsportbet_boosts'],
 ];
+const FEED_STALE_ACTIVE_MIN = 12 * 60;
+const FEED_NIGHT_START_H = 22, FEED_NIGHT_END_H = 10;
+const _ukHourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false });
+function activeMinutesSince(fromMs, toMs) {  // minutes in [from,to] that are outside the night window (5-min steps)
+  let n = 0;
+  for (let t = fromMs; t < toMs; t += 5 * 60000) {
+    const h = Number(_ukHourFmt.format(new Date(t))) % 24;
+    if (h >= FEED_NIGHT_END_H && h < FEED_NIGHT_START_H) n += Math.min(5, (toMs - t) / 60000);
+  }
+  return Math.round(n);
+}
 router.get('/feed-health', (req, res) => {
   try {
     const feeds = [];
-    for (const [name, table, warnAfterMin] of FEED_HEALTH_TABLES) {
+    const now = Date.now();
+    for (const [name, table] of FEED_HEALTH_TABLES) {
       let latest = null;
       try { latest = db.prepare(`SELECT MAX(scraped_at) AS m FROM ${table}`).get().m; } catch (_) {}
       if (!latest) continue;
-      const ageMin = Math.round((Date.now() - new Date(latest).getTime()) / 60000);
+      const lastMs = new Date(latest).getTime();
+      const ageMin = Math.round((now - lastMs) / 60000);
       if (ageMin > 7 * 24 * 60) continue;
-      feeds.push({ name, lastPostAt: latest, ageMin, warnAfterMin, stale: ageMin > warnAfterMin });
+      const activeDeadMin = activeMinutesSince(lastMs, now);
+      feeds.push({ name, lastPostAt: latest, ageMin, activeDeadMin, stale: activeDeadMin >= FEED_STALE_ACTIVE_MIN });
     }
     res.json({ ok: true, feeds });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }

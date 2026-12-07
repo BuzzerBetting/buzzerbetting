@@ -11131,18 +11131,17 @@ function mergeHorseDoubleDuplicates(bets){
 // 2026-12-07 (user): tell the viewer when a bookie userscript tab has gone quiet (Chrome sleeps
 // background tabs), so a missing PricedUp/Sky horse feed isn't mistaken for "no boosts". Age comes
 // from the last scrape that had rows, so it can also mean the site genuinely had nothing posted;
-// only warned inside UK daytime when boosts normally exist.
+// warns only after 12 hours of silence, not counting the UK night (22:00-10:00).
 async function refreshFeedHealth(){
   const el=document.getElementById('oc-ev-feed-warn');
   if(!el)return;
   try{
     const d=await ledgerApi('feed-health');
-    const hr=Number(new Date().toLocaleString('en-GB',{timeZone:'Europe/London',hour:'2-digit',hour12:false}));
-    const stale=(d&&d.ok&&Array.isArray(d.feeds)&&hr>=8&&hr<23)?d.feeds.filter(f=>f.stale):[];
+    const stale=(d&&d.ok&&Array.isArray(d.feeds))?d.feeds.filter(f=>f.stale):[];
     if(!stale.length){el.style.display='none';return;}
     const ago=m=>m>=120?Math.round(m/60)+'h':m+' min';
     const total=d.feeds.length;
-    el.innerHTML='<strong>Bookie feeds gone quiet:</strong> '+stale.map(f=>escapeHtml(f.name)+' (last posted '+ago(f.ageMin)+' ago)').join(', ')+'. '+
+    el.innerHTML='<strong>Bookie feeds gone quiet:</strong> '+stale.map(f=>escapeHtml(f.name)+' (last posted '+ago(f.ageMin)+' ago, '+ago(f.activeDeadMin)+' of daytime)').join(', ')+'. '+
       (stale.length===total?'Every feed has stopped, so the browser running the userscript tabs is probably asleep or closed.':"Wake that bookie’s tab (or turn off Memory Saver for it); until then its boosts won’t show here.")+
       ' It can also just mean the bookie has nothing posted.';
     el.style.display='block';
