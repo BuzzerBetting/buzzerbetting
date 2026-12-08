@@ -5707,6 +5707,91 @@ router.post('/sportingbet-boosts/ingest', (req, res) => {
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
 
+
+// ================== NEW BOOST BOOKS (LiveScore Bet / BarOne / 888sport) ==================
+// 2026-12-08 — userscript-fed (the box's IP is blocked by LiveScore's gateway, BarOne is a
+// websocket widget, 888 is a Spectate SPA). One row per boost; multi-leg boosts carry `legs`.
+router.get('/newbook-boosts', (req, res) => {
+  try {
+    const bookie = String(req.query.bookie || '').trim();
+    const where = bookie ? 'WHERE bookie = ?' : '';
+    const args = bookie ? [bookie] : [];
+    const latest = db.prepare(`SELECT MAX(scraped_at) AS latest FROM newbook_boosts ${where}`).get(...args).latest;
+    const ageMin = latest ? Math.round((Date.now() - new Date(latest).getTime()) / 60000) : null;
+    const stale = ageMin != null && ageMin > 90;   // userscripts poll every 15-30 min
+    const rows = stale ? [] : db.prepare(`SELECT * FROM newbook_boosts ${where} ORDER BY bookie, sport, start_time, fixture, market`).all(...args);
+    for (const r of rows) { try { r.legs = r.legs ? JSON.parse(r.legs) : null; } catch (_) { r.legs = null; } }
+    res.json({ ok: true, rows, stale, staleMinutes: stale ? ageMin : undefined });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+
+// POST /api/ledger/newbook-boosts/ingest
+//   body: { bookie, rows: [{optionId, fixtureId, sport, competition, fixture, startTime, market, selection,
+//           wasOdds, odds, legs, url}], complete? }
+// Replaces that bookie's rows with this scrape (an empty scrape only clears when complete === true).
+router.post('/newbook-boosts/ingest', (req, res) => {
+  try {
+    const b = req.body || {};
+    const bookie = String(b.bookie || '').trim();
+    if (!bookie) return res.status(400).json({ ok: false, error: 'bookie required' });
+    const incoming = Array.isArray(b.rows) ? b.rows : [];
+    const now = new Date().toISOString();
+    const ins = db.prepare(`
+      INSERT INTO newbook_boosts (bookie, option_id, fixture_id, sport, competition, fixture, start_time, market, selection, was_odds, odds, legs, url, scraped_at)
+      VALUES (@bookie, @option_id, @fixture_id, @sport, @competition, @fixture, @start_time, @market, @selection, @was_odds, @odds, @legs, @url, @now)
+      ON CONFLICT(bookie, option_id) DO UPDATE SET
+        fixture_id = excluded.fixture_id, sport = excluded.sport, competition = excluded.competition, fixture = excluded.fixture,
+        start_time = excluded.start_time, market = excluded.market, selection = excluded.selection, was_odds = excluded.was_odds,
+        odds = excluded.odds, legs = excluded.legs, url = excluded.url, scraped_at = excluded.scraped_at
+    `);
+    let upserted = 0, removed = 0;
+    db.transaction(() => {
+      for (const r of incoming) {
+        if (!r || r.optionId == null || !r.fixture || !r.selection) continue;
+        ins.run({
+          bookie, option_id: String(r.optionId), fixture_id: r.fixtureId != null ? String(r.fixtureId) : null,
+          sport: r.sport || null, competition: r.competition || null, fixture: String(r.fixture),
+          start_time: r.startTime || null, market: r.market || null, selection: String(r.selection),
+          was_odds: r.wasOdds != null && Number(r.wasOdds) > 1 ? Number(r.wasOdds) : null,
+          odds: r.odds != null ? Number(r.odds) : null,
+          legs: Array.isArray(r.legs) ? JSON.stringify(r.legs) : null, url: r.url || null, now,
+        });
+        upserted++;
+      }
+      if (upserted > 0 || b.complete === true) {
+        removed = db.prepare(`DELETE FROM newbook_boosts WHERE bookie = ? AND scraped_at != ?`).run(bookie, now).changes;
+      }
+    })();
+    res.json({ ok: true, upserted, removed });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+
+// Discovery capture for books whose data source isn't known yet (888sport's Spectate SPA can't be opened by the
+// assistant's browser): a userscript posts what the page itself fetches + a DOM text sample, one file per bookie.
+//   POST /api/ledger/newbook-boosts/debug  body: { bookie, kind, data }   GET /api/ledger/newbook-boosts/debug?bookie=
+router.post('/newbook-boosts/debug', (req, res) => {
+  try {
+    const b = req.body || {};
+    const bookie = String(b.bookie || '').replace(/[^A-Za-z0-9]/g, '');
+    if (!bookie) return res.status(400).json({ ok: false, error: 'bookie required' });
+    const dir = path.join(__dirname, 'oc-scraper', 'data');
+    const file = path.join(dir, `newbook_debug_${bookie}.json`);
+    let cur = {};
+    try { cur = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { /* first capture */ }
+    const kind = String(b.kind || 'misc').slice(0, 40);
+    cur[kind] = { at: new Date().toISOString(), data: b.data };
+    fs.writeFileSync(file, JSON.stringify(cur));
+    res.json({ ok: true });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+router.get('/newbook-boosts/debug', (req, res) => {
+  try {
+    const bookie = String(req.query.bookie || '').replace(/[^A-Za-z0-9]/g, '');
+    const file = path.join(__dirname, 'oc-scraper', 'data', `newbook_debug_${bookie}.json`);
+    res.json({ ok: true, capture: JSON.parse(fs.readFileSync(file, 'utf8')) });
+  } catch (err) { res.status(404).json({ ok: false, error: 'no capture' }); }
+});
+
 // ================== BET365 MATCH-PAGE MARKETS (passive userscript, 2026-11-16) ==================
 // GET /api/ledger/bet365-props?sport=darts&maxAgeMin=240 — rows scraped within maxAgeMin
 // (default 240). The userscript only posts while the user has a Bet365 match page open, so the
@@ -5714,7 +5799,7 @@ router.post('/sportingbet-boosts/ingest', (req, res) => {
 // Same routes serve Betfred (2026-11-17): GET /betfred-props, POST /betfred-props/ingest, table
 // betfred_props, fed by oc-scraper/betfred-userscript.js (Akamai blocks the server; see
 // [[betfred-darts-checkout]]).
-const PROPS_TABLES = { bet365: 'bet365_props', betfred: 'betfred_props', bbdarts: 'bb_darts_props', ppdarts: 'pp_darts_props' };
+const PROPS_TABLES = { bet365: 'bet365_props', betfred: 'betfred_props', bbdarts: 'bb_darts_props', ppdarts: 'pp_darts_props', livescore: 'livescore_props' };
 for (const [book, table] of Object.entries(PROPS_TABLES)) router.get(`/${book}-props`, (req, res) => {
   try {
     const maxAge = Math.max(1, Math.min(1440, Number(req.query.maxAgeMin) || 240));

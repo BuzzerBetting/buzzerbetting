@@ -5628,7 +5628,7 @@ const PROFILES_LIST = [
 ];
 
 const BOOKIES_LIST = [
-  'PricedUp','StarSportsBet','Bet StGeorge','Bet365','SkyBet','PaddyPower','Betfair','Betfred','SportingBet','PlanetSportBet','DragonBet','BestOdds','ProperBet','Fairplay','NRGBet','BetWay','888Sport','HotStreak','Midnite','NetBet','32Red','DaznBet','Fitzdares','Matchbook','Kwiff','MrQ','Lottoland','HighBet','ArrowBet','FairPlay','247Bet','DreamVegas','WilliamHill','LadBet',
+  'PricedUp','StarSportsBet','Bet StGeorge','Bet365','SkyBet','PaddyPower','Betfair','Betfred','SportingBet','PlanetSportBet','DragonBet','BestOdds','ProperBet','Fairplay','NRGBet','BetWay','888Sport','HotStreak','Midnite','NetBet','32Red','DaznBet','Fitzdares','Matchbook','Kwiff','MrQ','Lottoland','HighBet','ArrowBet','FairPlay','247Bet','DreamVegas','WilliamHill','LadBet','LiveScore','BarOne',
 ];
 
 const STATUS_CONFIG = {
@@ -11167,7 +11167,7 @@ async function loadOddscheckerEV(){
       'oc-planetsportbet-horse-ev','oc-williamhill-horse-ev',
       'oc-pricedup-football-boost-ev','oc-starsports-football-boost-ev',
       'oc-planetsportbet-football-boost-ev','oc-dragonbet-football-boost-ev',
-      'oc-sportingbet-boost-ev','oc-betway-boost-ev','oc-grosvenor-boost-ev','oc-ladbrokes-boost-ev',
+      'oc-sportingbet-boost-ev','oc-newbook-boost-ev','oc-betway-boost-ev','oc-grosvenor-boost-ev','oc-ladbrokes-boost-ev',
     ];
     const [r,...secondaryResults]=await Promise.allSettled([
       fetch('/.netlify/functions/oc-ev').then(x=>x.json()),

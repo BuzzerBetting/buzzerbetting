@@ -778,6 +778,47 @@ CREATE TABLE IF NOT EXISTS sportingbet_boosts (
 );
 `);
 
+
+// New boost books (2026-12-08): LiveScore Bet / BarOne / 888sport price boosts, fed by their own
+// Tampermonkey userscripts (oc-scraper/livescore-userscript.js, barone-userscript.js, 888-userscript.js).
+// One shared table keyed by (bookie, option_id): fixture + market + selection structured like
+// sportingbet_boosts, plus `legs` (JSON) for multi-leg boosts (bet builders / accas) and `was_odds`.
+db.exec(`
+CREATE TABLE IF NOT EXISTS newbook_boosts (
+  bookie       TEXT NOT NULL,
+  option_id    TEXT NOT NULL,
+  fixture_id   TEXT,
+  sport        TEXT,
+  competition  TEXT,
+  fixture      TEXT NOT NULL,
+  start_time   TEXT,
+  market       TEXT,
+  selection    TEXT NOT NULL,
+  was_odds     REAL,
+  odds         REAL,
+  legs         TEXT,
+  url          TEXT,
+  scraped_at   TEXT NOT NULL,
+  PRIMARY KEY (bookie, option_id)
+);
+CREATE INDEX IF NOT EXISTS idx_newbook_boosts_bk ON newbook_boosts(bookie, scraped_at);
+-- LiveScore Bet player markets (header/OTB goal, headed/OTB SOT) — same shape as betfred_props.
+CREATE TABLE IF NOT EXISTS livescore_props (
+  event        TEXT NOT NULL,
+  sport        TEXT,
+  competition  TEXT,
+  kickoff      TEXT,
+  market       TEXT NOT NULL,
+  player       TEXT NOT NULL DEFAULT '',
+  selection    TEXT NOT NULL,
+  odds         REAL,
+  url          TEXT,
+  scraped_at   TEXT NOT NULL,
+  PRIMARY KEY (event, market, player, selection)
+);
+CREATE INDEX IF NOT EXISTS idx_livescore_props_sport ON livescore_props(sport, scraped_at);
+`);
+
 // Bet365 match-page markets (2026-11-16), fed by oc-scraper/bet365-userscript.js. The userscript is
 // passive: it reads whatever markets are expanded on a Bet365 match page the user has open
 // (odds-api.io only carries Bet365 darts ML/handicap/total legs, no checkout or bull markets).

@@ -504,6 +504,7 @@ const FOOTBALL_BOOST_EV_ROUTES = {
   '/api/dragonbet-football-boost-ev': 'dragonbet_football_boost_ev_bets.json',
   '/api/properbet-football-boost-ev': 'properbet_football_boost_ev_bets.json',
   '/api/sportingbet-boost-ev': 'sportingbet_boost_ev_bets.json',
+  '/api/newbook-boost-ev': 'newbook_boost_ev_bets.json', // LiveScore Bet / BarOne / 888sport boosts (2026-12-08)
   '/api/betway-boost-ev': 'betway_boost_ev_bets.json',
   '/api/ladbrokes-boost-ev': 'ladbrokes_boost_ev_bets.json', // Ladbrokes Price Boosts + Any X To Win (2026-11-16)
   '/api/grosvenor-boost-ev': 'grosvenor_boost_ev_bets.json',
