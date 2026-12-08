@@ -16894,11 +16894,30 @@ function bookieLinesHtmlGeneric(fair, bookie, allOdds) {
     if (!byPrice.has(key)) byPrice.set(key, []);
     byPrice.get(key).push(ocBookieShort(code));
   }
-  if (!byPrice.size) return escapeHtml(ocBookieName(bookie));
+  // 2026-12-08 (user-requested): Paddy Power and Sky run super sub, so their price can be the
+  // better bet even when it's a touch shorter than another book's (e.g. Bet365 with no super sub).
+  // Show them whenever they're within 15% of the best price on the ladder, even if not +EV on
+  // their own — dimmed and tagged so it's clear they aren't priced above fair.
+  let topPrice = 0;
+  for (const [code, price] of Object.entries(allOdds)) {
+    if (typeof price === 'number' && price > topPrice && (typeof baBookEnabled !== 'function' || baBookEnabled(code))) topPrice = price;
+  }
+  const subLines = [];
+  for (const [code, price] of Object.entries(allOdds)) {
+    if (typeof price !== 'number' || price > fair || price < topPrice * 0.85) continue; // below-fair only; +EV ones already in byPrice
+    if (!/^(PP|SK|Paddy ?Power|Sky ?Bet|Sky)$/i.test(String(code).trim())) continue;
+    if (typeof baBookEnabled === 'function' && !baBookEnabled(code)) continue;
+    subLines.push([price, ocBookieShort(code)]);
+  }
+  if (!byPrice.size && !subLines.length) return escapeHtml(ocBookieName(bookie));
   const tiers = [...byPrice.entries()].sort((a, b) => Number(b[0]) - Number(a[0])).slice(0, 3);
-  return tiers.map(([price, codes]) =>
+  const main = byPrice.size ? tiers.map(([price, codes]) =>
     `<div>${escapeHtml(codes.sort().join(', '))} - ${price}</div>`
+  ).join('') : escapeHtml(ocBookieName(bookie));
+  const extra = subLines.sort((a, b) => b[0] - a[0]).map(([price, name]) =>
+    `<div style="opacity:.75" title="Super sub applies; price is at or below fair">${escapeHtml(name)} - ${price.toFixed(2)} <span style="font-size:10px;color:var(--text3)">sub</span></div>`
   ).join('');
+  return main + extra;
 }
 function bookieLinesHtml(bet) { return bookieLinesHtmlGeneric(bet.bestFair, bet.bookie, bet.allOdds); }
 // Normal +EV's own bet shape (b.fair/b.bk) — used when a boost qualifies from more than one
