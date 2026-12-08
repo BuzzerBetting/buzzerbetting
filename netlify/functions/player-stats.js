@@ -188,6 +188,15 @@ function calcStats(shots, matchesPlayed) {
   const otbGoals = s.filter(sh => isOTB(sh) && sh.eventType === 'Goal').length;
   const otbXG    = sum(s.filter(isOTB));
 
+  // 6 yard box (2026-12-08): FotMob only flags inside/outside the box, but every shot carries pitch
+  // coordinates (105 x 68, goal line at x=105): the 6-yard box is x >= 99.5 and y 24.84..43.16.
+  // Penalties (x~94) can't land here; own goals are excluded by the callers' shot lists.
+  const isSix    = sh => typeof sh.x === 'number' && typeof sh.y === 'number' && sh.x >= 99.5 && sh.y >= 24.84 && sh.y <= 43.16;
+  const sixArr   = s.filter(isSix);
+  const sixShots = sixArr.length;
+  const sixGoals = sixArr.filter(sh => sh.eventType === 'Goal').length;
+  const sixXG    = sum(sixArr);
+
   const penArr       = s.filter(isPen);
   const penaltyShots = penArr.length;
   const penaltySot   = penArr.filter(onTgt).length;
@@ -211,6 +220,7 @@ function calcStats(shots, matchesPlayed) {
     leftFoot, leftFootSot, leftFootGoals, leftFootXG: r(leftFootXG), leftFootTopXG: top2(s.filter(isLF)),
     rightFoot, rightFootSot, rightFootGoals, rightFootXG: r(rightFootXG), rightFootTopXG: top2(s.filter(isRF)),
     otbShots, otbSot, otbGoals, otbXG: r(otbXG), otbTopXG: top2(s.filter(isOTB)),
+    sixShots, sixGoals, sixXG: r(sixXG), sixTopXG: top2(sixArr),
     penaltyShots, penaltyGoals, penaltySot, penaltyXG: r(penaltyXG),
     freeKickShots, freeKickGoals, freeKickSot, freeKickXG: r(freeKickXG),
     insideBox, outsideBox,
@@ -259,6 +269,7 @@ async function last5Games(playerId) {
         otbSot: n(x => x.isFromInsideBox === false && onTgt(x)),
         lfGoal: n(x => x.shotType === 'LeftFoot' && x.eventType === 'Goal'),
         rfGoal: n(x => x.shotType === 'RightFoot' && x.eventType === 'Goal'),
+        sixGoal: n(x => x.eventType === 'Goal' && !x.isOwnGoal && typeof x.x === 'number' && x.x >= 99.5 && x.y >= 24.84 && x.y <= 43.16),
       };
     }).reverse(); // oldest to newest, like the other last-5 displays
     return { statusCode: 200, headers: CORS, body: JSON.stringify({ ok: true, playerId, games }) };

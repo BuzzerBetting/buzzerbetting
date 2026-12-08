@@ -17167,12 +17167,13 @@ function cevStatsText(market, st) {
     case 'OTB SOT': return `OTB SOT ${cl('otbSot')} · OTB shots ${cl('otbShots')} (this/last season)`;
     case 'Left Foot Goal': return xg('leftFootXG');
     case 'Right Foot Goal': return xg('rightFootXG');
+    case '6 Yard Box': return `6yd goals ${s.sixGoals || 0} · 6yd shots ${s.sixShots || 0} · ${xg('sixXG')}`;
     default: return '';
   }
 }
 // ---- Calculated +EV: last 5 games, did he do THIS bet's method in each (2026-11-24, user-requested) ----
 // player-stats?mode=last5: his last 5 appearances (any club/competition) with per-match method counts.
-const CEV_L5_FIELD = { 'Header': 'hdrGoal', 'Headed SOT': 'hdrSot', 'OTB': 'otbGoal', 'OTB SOT': 'otbSot', 'Left Foot Goal': 'lfGoal', 'Right Foot Goal': 'rfGoal' };
+const CEV_L5_FIELD = { 'Header': 'hdrGoal', 'Headed SOT': 'hdrSot', 'OTB': 'otbGoal', 'OTB SOT': 'otbSot', 'Left Foot Goal': 'lfGoal', 'Right Foot Goal': 'rfGoal', '6 Yard Box': 'sixGoal' };
 const CEV_L5_LABEL = { hdrGoal: 'header goal', hdrSot: 'headed SOT', otbGoal: 'outside-the-box goal', otbSot: 'outside-the-box SOT', lfGoal: 'left-foot goal', rfGoal: 'right-foot goal' };
 const cevL5Mem = {};
 function cevL5Get(pid) {
