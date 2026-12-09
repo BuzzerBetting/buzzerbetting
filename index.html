@@ -4512,8 +4512,50 @@ async function ledgerApi(path, opts) {
   const token = sessionStorage.getItem('bb_session_token');
   const finalOpts = { ...(opts||{}), headers: { ...((opts&&opts.headers)||{}), ...(token ? {'x-session-token': token} : {}) } };
   const res = await fetch('/.netlify/functions/ledger?path='+encodeURIComponent(path)+'&_='+Date.now(), finalOpts);
-  return res.json();
+  const out = await res.json();
+  // Cross-tab sync: any successful write tells the other open BuzzerBetting tabs to re-read accounts.
+  const method = String((opts && opts.method) || 'GET').toUpperCase();
+  if (method !== 'GET' && out && out.ok !== false) bbSyncNotify(path);
+  return out;
 }
+
+// ---- CROSS-TAB LIVE SYNC (2026-12-09) ----
+// Several tabs open at once used to keep their own stale copy of the accounts (dropdowns, balances).
+// Now every ledger write is announced on a BroadcastChannel; other tabs re-read the account lists as
+// soon as they are on screen (a hidden tab waits until you switch to it, so nothing you are typing is
+// disturbed). Only account data is refreshed: bet tables, forms and alerts are left alone.
+const BB_SYNC = ('BroadcastChannel' in window) ? new BroadcastChannel('bb-ledger-sync') : null;
+let bbSyncPending = false, bbSyncTimer = null, bbSyncRunning = false;
+function bbSyncNotify(path) { try { if (BB_SYNC) BB_SYNC.postMessage({ path: String(path || '').slice(0, 80), at: Date.now() }); } catch (e) {} }
+function bbSyncSchedule() {
+  bbSyncPending = true;
+  if (document.visibilityState !== 'visible') return;       // run when the tab is next shown
+  clearTimeout(bbSyncTimer);
+  bbSyncTimer = setTimeout(bbSyncRun, 600);
+}
+async function bbSyncRun() {
+  if (bbSyncRunning || !bbSyncPending) return;
+  bbSyncRunning = true; bbSyncPending = false;
+  try {
+    if (!sessionStorage.getItem('bb_session_token')) return;
+    const d = await ledgerApi('accounts?excludeClosed=1');
+    if (d && d.ok && Array.isArray(d.accounts)) {
+      LEDGER_ACCOUNTS = d.accounts;
+      if (typeof vhAccounts !== 'undefined' && vhAccounts.length) vhAccounts = d.accounts;
+      if (typeof dbcAccounts !== 'undefined' && dbcAccounts.length) dbcAccounts = d.accounts;
+      try { if (document.getElementById('bet-entry-legs')) refreshLegAccountDropdowns(); } catch (e) {}
+      try { if (document.getElementById('bef-single-account')) refreshCasinoAccountDropdowns(); } catch (e) {}
+    }
+    // Accounts grid: re-read quietly (no "Loading…" flash) if it has been opened and is on screen.
+    const wrap = document.getElementById('live-accounts-wrap');
+    if (wrap && wrap.offsetParent !== null && typeof ALL_ACCOUNTS !== 'undefined' && ALL_ACCOUNTS.length) {
+      await loadAllAccounts(false); renderAccountsGrid(); renderAccountsSummaryRow();
+    }
+  } catch (e) { /* silent: next change or tab switch retries */ }
+  finally { bbSyncRunning = false; if (bbSyncPending) bbSyncSchedule(); }
+}
+if (BB_SYNC) BB_SYNC.onmessage = bbSyncSchedule;
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bbSyncPending) bbSyncSchedule(); });
 
 async function initBetEntry() {
   betEntryLastGroup = null;
