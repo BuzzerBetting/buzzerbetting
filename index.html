@@ -18832,6 +18832,7 @@ const SM_TYPES = {
 // 2026-12-02 (user): a leg is only dropped when BFEX's back price is MORE THAN 5% above the bookie's AND has at least
 // £20 available at that price; a price within 5%, or one with under £20 behind it, is kept.
 const SM_BF_TOLERANCE = 0.05, SM_BF_MIN_SIZE = 20;
+const SM_KNOWN_BOOKS = ['Paddy Power', 'Sky Bet', 'Betfair', 'BetVictor', 'Betway', 'Ladbrokes', 'Grosvenor', 'Betfred', 'William Hill'];
 let SM_PICKS = [], SM_UPDATED = null, SM_BUILT = [], SM_BF_DROPPED = new Set(), SM_TOP_DROPPED = 0;
 // 2026-12-02: legs already logged on either SharpBetting sheet (key = normalised "match: selection"), so Generate can skip them.
 let SM_PLACED = new Set(), SM_PLACED_DROPPED = 0, SM_PLACED_OK = false;
@@ -18865,11 +18866,19 @@ async function initSharpMulti() {
     SM_PICKS = (d.ok && Array.isArray(d.picks)) ? d.picks : [];
     SM_UPDATED = d.updated || null;
   } catch (e) { SM_PICKS = []; SM_UPDATED = null; }
-  const books = [...new Set(SM_PICKS.map(p => p.book))].sort();
+  // 2026-12-09: the list is a fixed set (plus any other book present) with a live pick count, and the choice is remembered.
+  // It used to list only books with picks right now, so Paddy Power vanished whenever SharpBetting had none and the
+  // selection fell back to "Best price" for good.
+  const counts = {};
+  SM_PICKS.forEach(p => { counts[p.book] = (counts[p.book] || 0) + 1; });
+  const books = [...new Set(SM_KNOWN_BOOKS.concat(Object.keys(counts)))].sort((x, y) => (x === 'Paddy Power' ? -1 : y === 'Paddy Power' ? 1 : x.localeCompare(y)));
   const sel = document.getElementById('sm-book');
-  const cur = sel.value || 'Paddy Power';
-  sel.innerHTML = '<option value="__best">Best price (any bookie)</option>' + books.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
-  sel.value = books.includes(cur) ? cur : (books.includes('Paddy Power') ? 'Paddy Power' : '__best');
+  const prefKey = 'smBook:' + CURRENT_USERNAME;
+  let saved = null; try { saved = localStorage.getItem(prefKey); } catch (e) {}
+  const cur = sel.value || saved || 'Paddy Power';
+  sel.innerHTML = '<option value="__best">Best price (any bookie)</option>' + books.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)} (${counts[b] || 0})</option>`).join('');
+  sel.value = (cur === '__best' || books.includes(cur)) ? cur : 'Paddy Power';
+  sel.onchange = () => { try { localStorage.setItem(prefKey, sel.value); } catch (e) {} smRefreshPool(); };
   smTypeBuild();
   document.getElementById('sm-placed-wrap').style.display = smTicksOnly() ? 'none' : '';
   // 2026-12-05 (user): Chester starts on 2 pounds a line, everyone else on 3. Set once per login, so a stake typed since is kept.
