@@ -69,7 +69,13 @@ function splitAccount(label) {
   const parts = String(label).split(/\s*(?:Â?·|\|)\s*/);
   if (parts.length < 2) return null;
   const code = parts[parts.length - 1].trim();
-  return { bookie: parts[0].trim(), code: /^main$/i.test(code) ? MAIN_ACCOUNT : code.toUpperCase() };
+  let bookie = parts[0].trim();
+  let acc = /^main$/i.test(code) ? MAIN_ACCOUNT : code.toUpperCase();
+  // 2026-12-09: the bot calls Betfair's bookmaker "Betfair Sportsbook"; the ledger's accounts are "BetFair".
+  if (/^betfair\s*sportsbook$/i.test(bookie)) bookie = 'BetFair';
+  // The bot still logs the old SkyBet account D071; it is D271 in the ledger (D071 here is a closed BetFred).
+  if (acc === 'D071' && /^sky\s*bet$/i.test(bookie)) acc = 'D271';
+  return { bookie, code: acc };
 }
 
 // -> { result: 'open'|'won'|'lost'|'placed'|'void', pl }. The P/L column is the money that moved,
