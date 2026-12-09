@@ -817,6 +817,21 @@ CREATE TABLE IF NOT EXISTS livescore_props (
   PRIMARY KEY (event, market, player, selection)
 );
 CREATE INDEX IF NOT EXISTS idx_livescore_props_sport ON livescore_props(sport, scraped_at);
+-- Virgin Bet player markets (2026-12-09): same shape/platform as LiveScore, scraped server-side via Oxylabs.
+CREATE TABLE IF NOT EXISTS virginbet_props (
+  event        TEXT NOT NULL,
+  sport        TEXT,
+  competition  TEXT,
+  kickoff      TEXT,
+  market       TEXT NOT NULL,
+  player       TEXT NOT NULL DEFAULT '',
+  selection    TEXT NOT NULL,
+  odds         REAL,
+  url          TEXT,
+  scraped_at   TEXT NOT NULL,
+  PRIMARY KEY (event, market, player, selection)
+);
+CREATE INDEX IF NOT EXISTS idx_virginbet_props_sport ON virginbet_props(sport, scraped_at);
 `);
 
 // Bet365 match-page markets (2026-11-16), fed by oc-scraper/bet365-userscript.js. The userscript is

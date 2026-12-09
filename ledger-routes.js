@@ -5799,7 +5799,7 @@ router.get('/newbook-boosts/debug', (req, res) => {
 // Same routes serve Betfred (2026-11-17): GET /betfred-props, POST /betfred-props/ingest, table
 // betfred_props, fed by oc-scraper/betfred-userscript.js (Akamai blocks the server; see
 // [[betfred-darts-checkout]]).
-const PROPS_TABLES = { bet365: 'bet365_props', betfred: 'betfred_props', bbdarts: 'bb_darts_props', ppdarts: 'pp_darts_props', livescore: 'livescore_props' };
+const PROPS_TABLES = { bet365: 'bet365_props', betfred: 'betfred_props', bbdarts: 'bb_darts_props', ppdarts: 'pp_darts_props', livescore: 'livescore_props', virginbet: 'virginbet_props' };
 for (const [book, table] of Object.entries(PROPS_TABLES)) router.get(`/${book}-props`, (req, res) => {
   try {
     const maxAge = Math.max(1, Math.min(1440, Number(req.query.maxAgeMin) || 240));
