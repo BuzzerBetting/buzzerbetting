@@ -557,6 +557,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <button onclick="fbRefreshData(true)" id="fb-refresh-btn" style="display:flex;align-items:center;gap:6px;background:none;border:.5px solid var(--border);border-radius:var(--radius);padding:9px 14px;font-size:13px;color:var(--text2);cursor:pointer;font-family:inherit"><i class="ti ti-refresh"></i> Refresh data</button>
     </div>
 
+    <div id="fb-tokens" style="display:none;margin-bottom:12px"></div>
     <div id="fb-status" class="note" style="display:none"></div>
     <div id="fb-results"></div>
   </div>
@@ -691,6 +692,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <div><div class="lbl" style="margin-bottom:3px">Total EV</div><div style="font-size:18px;font-weight:600" id="bt-detail-ev">—</div></div>
       <div><div class="lbl" style="margin-bottom:3px">P/L</div><div style="font-size:18px;font-weight:600" id="bt-detail-pl">—</div></div>
     </div>
+    <div id="bt-freeze-tokens" style="display:none;margin-top:12px;padding-top:12px;border-top:.5px solid var(--border)"></div>
     <div id="bt-detail-sources" style="display:none;margin-top:12px;padding-top:12px;border-top:.5px solid var(--border)"></div>
   </div>
 
@@ -798,6 +800,9 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       </div>
       <div id="bt-settle-bettype-msg" style="margin-top:6px;font-size:12px"></div>
     </div>
+    <label id="bt-settle-token-wrap" style="display:none;align-items:center;gap:8px;margin-bottom:16px;font-size:13.5px;cursor:pointer">
+      <input type="checkbox" id="bt-settle-token" style="width:auto;margin:0"> Freeze token used? <span style="color:var(--text3);font-size:12px">(counts whether it won or lost)</span>
+    </label>
     <label class="lbl">P/L £ (positive for a win, negative for a loss)</label>
     <input type="number" id="bt-settle-pl" step="0.01" style="margin-bottom:16px">
     <button onclick="submitBtSettle()" style="background:var(--brand);color:#fff;border:none;border-radius:var(--radius);padding:11px 22px;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit;width:100%">Save</button>
@@ -9237,6 +9242,7 @@ async function loadBetTrackingDetail() {
 }
 
 async function fetchBtDetailPage() {
+  renderFreezeTokens('bt-freeze-tokens', btDetailType === 'Freeze');
   const tableWrap = document.getElementById('bt-detail-table-wrap');
   tableWrap.innerHTML = '<div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div>';
   try {
@@ -9289,10 +9295,45 @@ async function fetchBtDetailPage() {
         fieldKeys = withoutOrdered;
       }
     }
+    // Freeze: sheet-imported bets store 'Acca Odds', app-logged ones 'Odds' — one column for both,
+    // in a fixed order, without the builder's internal leg data.
+    if (btDetailType === 'Freeze') {
+      const lead = ['Book', 'Targeted Freeze', 'Acca Odds', 'Fair Odds', 'Stake', 'EV', 'Freeze used?'];
+      const hidden = ['Odds', 'format', 'freezeKickoff', 'legs', 'legResults', 'legResultsCheckedAt', 'freezeTokenUsed'];
+      fieldKeys = [...lead, ...fieldKeys.filter(k => !lead.includes(k) && !hidden.includes(k))];
+    }
     BT_DETAIL_STATE.fieldKeys = fieldKeys;
 
     renderBtDetailTable(bets);
   } catch (e) { tableWrap.innerHTML = '<div style="padding:24px;color:var(--red);font-size:13px">Could not load bets.</div>'; }
+}
+
+// The stored field a ledger column reads and edits for this bet.
+function btFieldKey(b, col) {
+  return b.bet_type === 'Freeze' && col === 'Acca Odds' && b.fields[col] === undefined ? 'Odds' : col;
+}
+
+// Freeze tokens: 3 per account per Mon–Sun week.
+let FREEZE_TOKENS = {};
+async function renderFreezeTokens(elId, show) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!show) { el.style.display = 'none'; return; }
+  try {
+    const d = await ledgerApi('freeze-tokens');
+    if (!d.ok) { el.style.display = 'none'; return; }
+    FREEZE_TOKENS = {};
+    d.accounts.forEach(a => { FREEZE_TOKENS[a.id] = a.used; });
+    const day = s => new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const chip = (a, full) => `<span class="badge" style="background:var(--${full ? 'red' : 'amber'}-bg);color:var(--${full ? 'red' : 'amber'});font-size:12px">${escapeHtml(a.code)} (${escapeHtml(a.profile)}) ${a.used}/${d.max}</span>`;
+    const full = d.accounts.filter(a => a.used >= d.max), part = d.accounts.filter(a => a.used < d.max);
+    el.style.display = '';
+    el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px">
+        <b>Freeze tokens ${day(d.weekStart)} – ${day(d.weekEnd)}</b>
+        <span style="color:var(--text3)">All ${d.max} used, don't use:</span>
+        ${full.length ? full.map(a => chip(a, true)).join('') : '<span style="color:var(--text3)">none yet</span>'}
+      </div>${part.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;margin-top:6px"><span style="color:var(--text3)">Part used:</span>${part.map(a => chip(a, false)).join('')}</div>` : ''}`;
+  } catch (e) { el.style.display = 'none'; }
 }
 
 function renderBtDetailTable(bets) {
@@ -9305,7 +9346,7 @@ function renderBtDetailTable(bets) {
   // value doesn't knock that single row out of alignment with the rest of its own column.
   const colIsNumeric = {};
   fieldKeys.forEach(k => {
-    const numCount = bets.filter(x => typeof x.fields[k] === 'number').length;
+    const numCount = bets.filter(x => typeof x.fields[btFieldKey(x, k)] === 'number').length;
     colIsNumeric[k] = numCount > bets.length / 2;
   });
   const colClass = k => colIsNumeric[k] ? ' class="r"' : '';
@@ -9335,7 +9376,8 @@ function renderBtDetailTable(bets) {
       ${isBackLay
         ? `<td>${b.back_account_code ? escapeHtml(b.back_account_code) + (b.back_leg_count>1?` + ${b.back_leg_count-1}`:'') : '—'}</td><td>${b.exchange_account_code ? escapeHtml(b.exchange_account_code) + (b.exchange_leg_count>1?` + ${b.exchange_leg_count-1}`:'') : '—'}</td>`
         : `<td>${formatAccountCode(b, 'fetchBtDetailPage')}</td>`}
-      ${fieldKeys.map(k=>{
+      ${fieldKeys.map(col=>{
+        const k = btFieldKey(b, col);
         const cellContent = formatBetField(k, b.fields[k]);
         if (b.bet_type === 'Ninja Golf BFEX' && k === 'Total Stake') {
           return `<td${colClass(k)}><span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="editBetStake(${b.id}, ${b.fields[k]||0}, fetchBtDetailPage)" title="Click to correct the stake">${cellContent}</span></td>`;
@@ -9668,7 +9710,7 @@ const BET_TYPE_TOGGLE_TABS = ['Offers (Personal)', 'Offers (VA)', 'Other Bets'];
 // The price a Win's P/L is worked out from. Most sheets store it as 'Odds'; Other Bets stores
 // 'Back Odds' (2026-10-27, user-reported: Kutlu 2 shots Win suggested £0 — no Odds field).
 function betSettleOdds(f) {
-  const o = f ? (typeof f.Odds === 'number' ? f.Odds : f['Back Odds']) : null;
+  const o = f ? (typeof f.Odds === 'number' ? f.Odds : (f['Back Odds'] ?? f['Acca Odds'])) : null;
   return typeof o === 'number' && o > 0 ? o : null;
 }
 function openBtSettleModal(betId, currentResult, currentPl, refreshFn, stake, odds, betType, currentBfexSp, terms, placeOdds, currentBetKind) {
@@ -9689,6 +9731,24 @@ function openBtSettleModal(betId, currentResult, currentPl, refreshFn, stake, od
   document.getElementById('bt-settle-reopen').style.display = (currentResult && currentResult !== 'open') ? 'block' : 'none';
   setBtSettleResult(currentResult && currentResult !== 'open' ? currentResult : null, true);
   document.getElementById('bt-settle-modal-overlay').style.display = 'flex';
+  loadBtSettleToken(betId, betType);
+}
+
+// Freeze bets: the tick box shows what's already stored. It stays disabled until that has loaded
+// so a quick Save can't overwrite a token that was already marked.
+async function loadBtSettleToken(betId, betType) {
+  const box = document.getElementById('bt-settle-token');
+  document.getElementById('bt-settle-token-wrap').style.display = betType === 'Freeze' ? 'flex' : 'none';
+  box.checked = false;
+  box.disabled = true;
+  if (betType !== 'Freeze') return;
+  try {
+    const d = await ledgerApi('bets/' + betId + '/legs');
+    if (!d.ok || !btSettleContext || btSettleContext.betId !== betId) return;
+    btSettleContext.tokenWas = d.freezeUsed;
+    box.checked = /^y/i.test(String(d.freezeUsed || ''));
+    box.disabled = false;
+  } catch (e) {}
 }
 
 // If Loss is currently selected, re-suggest the P/L when the bet type toggle changes —
@@ -9964,6 +10024,11 @@ async function submitBtSettle() {
     }
     if (betTypeWrap.style.display !== 'none') {
       extraFields['Bet Type'] = document.getElementById('bt-settle-bettype').value;
+    }
+    const tokenBox = document.getElementById('bt-settle-token');
+    if (btSettleContext.betType === 'Freeze' && !tokenBox.disabled) {
+      const was = btSettleContext.tokenWas;
+      if (was == null || tokenBox.checked !== /^y/i.test(String(was))) extraFields['Freeze used?'] = tokenBox.checked ? 'Y' : 'N';
     }
     const d = await ledgerApi('bets/'+btSettleContext.betId+'/settle', { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ result: btSettleResult, pl, extraFields }) });
     if (!d.ok) { msgEl.innerHTML = `<span style="color:var(--red)">${d.error||'Failed to settle'}</span>`; return; }
@@ -14781,7 +14846,7 @@ function frzAccaCard(b){
       <div style="font-size:11.5px;color:var(--text2)">${line2}</div>
     </div>`;
   };
-  const tokenUsed = !!f.freezeTokenUsed;
+  const tokenUsed = /^y/i.test(String(f['Freeze used?'] || ''));
   const settleArgs = `${b.id},'${settled ? b.result : 'open'}',${settled ? pl : 'null'},frzLoadAccas,${stake},${odds || 'null'},'Freeze',null,null,null,null`;
   const actions = settled
     ? `${trkBadge(String(b.result)[0], pl)} <b style="color:${pl >= 0 ? 'var(--green)' : 'var(--red)'};font-size:12.5px">${pl >= 0 ? '+' : ''}£${Math.abs(pl).toFixed(2)}</b> <button class="sub-btn2" onclick="openBtSettleModal(${settleArgs})">Override</button>`
@@ -14801,7 +14866,7 @@ function frzAccaCard(b){
 async function frzToggleToken(betId){
   const b = FRZ_ACCA_BETS.find(x => x.id === betId);
   if (!b) return;
-  const next = !(b.fields && b.fields.freezeTokenUsed);
+  const next = !/^y/i.test(String((b.fields && b.fields['Freeze used?']) || ''));
   try {
     const d = await ledgerApi('bets/' + betId + '/freeze-meta', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ freezeTokenUsed: next }) });
     if (d && d.ok) { b.fields = d.fields; frzRenderAccas(); }
@@ -14816,7 +14881,7 @@ function renderFreezeTable(rows,summary){
     const isW=res==='w'||(res===''&&profit>0),isL=res==='l'||(res===''&&profit<0);
     if(isW)wins++;else if(isL)losses++;pl+=profit;
     const tr=document.createElement('tr');
-    tr.innerHTML=`<td style="font-size:12px;white-space:nowrap">${row['Date']||''}</td><td>${trkBadge(res,profit)}</td><td style="font-weight:500">${row['Targeted Freeze']||''}</td>${trkOdds(row['Acca Odds'])}${trkStake(row['Stake'])}${trkPL(profit)}${trkEV(row['EV'])}`;
+    tr.innerHTML=`<td style="font-size:12px;white-space:nowrap">${row['Date']||''}</td><td>${trkBadge(res,profit)}</td><td style="font-weight:500">${row['Targeted Freeze']||''}</td>${trkOdds(row['Acca Odds']||row['Odds'])}${trkStake(row['Stake'])}${trkPL(profit)}${trkEV(row['EV'])}`;
     tbody.appendChild(tr);
   });
   trkFinish('frz',tbody,rows,summary,pl,wins,losses,7);
@@ -21515,7 +21580,7 @@ function activateFreezeTab(key){
   });
   renderFreezeTabs();
   if (key === 'list' && !FREEZE_DATA) loadFreezeList();
-  if (key === 'builder') initFreezeBuilder();
+  if (key === 'builder') { initFreezeBuilder(); renderFreezeTokens('fb-tokens', CURRENT_USER_ROLE === 'admin'); }
   if (key === 'paste') fpLoad();
 }
 
@@ -22034,6 +22099,16 @@ function fbRenderAccas(accas){
   }).join('');
 }
 
+// SkyBet account options, flagging any that have used all 3 freeze tokens this week.
+function fbTokenAccountOptions(){
+  const box = document.createElement('select');
+  box.innerHTML = accountOptionsHtml(null, 'SkyBet');
+  box.querySelectorAll('option').forEach(o => {
+    if (FREEZE_TOKENS[o.value] >= 3) o.textContent += ' – 3/3 tokens used';
+  });
+  return box.innerHTML;
+}
+
 async function fbToggleAddBet(idx){
   const box = document.getElementById('fb-addbet-' + idx);
   if (!box) return;
@@ -22043,12 +22118,13 @@ async function fbToggleAddBet(idx){
   if (!LEDGER_ACCOUNTS.length) {
     try { const d = await ledgerApi('accounts?excludeClosed=1'); LEDGER_ACCOUNTS = (d.ok && d.accounts) ? d.accounts : []; } catch (e) {}
   }
+  await renderFreezeTokens('fb-tokens', true); // fresh counts for the account labels
   const a = FB_ACCAS[idx];
   const fair = fbAccaFair(a);
   box.innerHTML = `
     <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
       <div style="display:flex;flex-direction:column;gap:4px"><label class="fb-lbl">SkyBet account</label>
-        <select id="fb-ab-acc-${idx}" class="fb-in" style="min-width:210px">${accountOptionsHtml(null, 'SkyBet')}</select></div>
+        <select id="fb-ab-acc-${idx}" class="fb-in" style="min-width:210px">${fbTokenAccountOptions()}</select></div>
       <div style="display:flex;flex-direction:column;gap:4px"><label class="fb-lbl">Back odds (whole acca)</label>
         <input id="fb-ab-odds-${idx}" type="number" step="0.01" class="fb-in" style="width:120px" oninput="fbUpdateAbEv(${idx})"></div>
       <div style="display:flex;flex-direction:column;gap:4px"><label class="fb-lbl">Stake £</label>

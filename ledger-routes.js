@@ -1808,7 +1808,7 @@ router.get('/bets/:id/legs', (req, res) => {
        WHERE bl.bet_id = ? ORDER BY bl.id`
     ).all(req.params.id);
     const fields = JSON.parse(bet.fields);
-    res.json({ ok: true, legs, odds: typeof fields.Odds === 'number' ? fields.Odds : null, bet_type: bet.bet_type, result: bet.result });
+    res.json({ ok: true, legs, odds: typeof fields.Odds === 'number' ? fields.Odds : null, bet_type: bet.bet_type, result: bet.result, freezeUsed: fields['Freeze used?'] ?? null });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
 
@@ -2163,12 +2163,43 @@ router.patch('/bets/:id/freeze-meta', (req, res) => {
     if (!bet) return res.status(404).json({ ok: false, error: 'Bet not found' });
     const fields = JSON.parse(bet.fields);
     const { freezeTokenUsed, legResults, legResultsCheckedAt } = req.body || {};
-    if (freezeTokenUsed !== undefined) fields.freezeTokenUsed = !!freezeTokenUsed;
+    if (freezeTokenUsed !== undefined) fields['Freeze used?'] = freezeTokenUsed ? 'Y' : 'N';
     if (Array.isArray(legResults)) fields.legResults = legResults.map(r => (r === 'won' || r === 'lost') ? r : null);
     if (legResultsCheckedAt) fields.legResultsCheckedAt = String(legResultsCheckedAt);
     db.prepare(`UPDATE bets SET fields = ? WHERE id = ?`).run(JSON.stringify(fields), req.params.id);
     res.json({ ok: true, fields });
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
+// GET /api/ledger/freeze-tokens — Freeze tokens used per account in the current Mon–Sun (UK) week.
+// A token counts when the bet's 'Freeze used?' starts with Y, won or lost. The bet's week is the
+// freeze kick-off where the builder stored it, otherwise the day it was logged.
+router.get('/freeze-tokens', (req, res) => {
+  try {
+    if (req.userRole === 'staff') return res.status(403).json({ ok: false, error: 'Staff can only view Assistant sheets.' });
+    const ukDay = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+    const addDays = (day, n) => new Date(Date.parse(day + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+    const today = ukDay(Date.now());
+    const weekStart = addDays(today, -((new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7));
+    const weekEnd = addDays(weekStart, 6);
+    const rows = db.prepare(
+      `SELECT b.date, b.fields, a.id, a.account_id AS code, a.profile
+       FROM bets b JOIN bet_legs l ON l.bet_id = b.id JOIN accounts a ON a.id = l.account_id
+       WHERE b.bet_type = 'Freeze' AND b.date >= ?`
+    ).all(addDays(weekStart, -14));
+    const byAcc = new Map();
+    for (const r of rows) {
+      const f = JSON.parse(r.fields);
+      if (!/^y/i.test(String(f['Freeze used?'] || ''))) continue;
+      const day = ukDay(f.freezeKickoff || r.date);
+      if (day < weekStart || day > weekEnd) continue;
+      const acc = byAcc.get(r.id) || { id: r.id, code: r.code || r.profile, profile: r.profile, used: 0 };
+      acc.used++;
+      byAcc.set(r.id, acc);
+    }
+    const accounts = [...byAcc.values()].sort((a, b) => b.used - a.used || String(a.code).localeCompare(String(b.code)));
+    res.json({ ok: true, weekStart, weekEnd, max: 3, accounts });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
 
 // GET /api/ledger/bets/:id/note
