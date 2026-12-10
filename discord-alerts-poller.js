@@ -184,12 +184,15 @@ function calcEvMinPct(market) {
 // Ones to Watch follows Calculated +EV's rules (2026-12-05) - keep in step with index.html otwHistOk / OTW_CALC_LABEL.
 const OTW_CALC_LABEL = { 'Header Goal': 'Header', 'OTB Goal': 'OTB', 'SOT Outside Box': 'OTB SOT' };
 const OTW_HIST_EXEMPT = new Set(['Headed SOT', 'OTB SOT', 'Left Foot SOT', 'Right Foot SOT']);
-function otwHistOk(market, histJson, odds) {
-  if (OTW_HIST_EXEMPT.has(market)) return true;
-  let p = null; try { p = JSON.parse(histJson); } catch (_) {}
+function calcEvHistPass(p, odds) { // index.html calcEvHistPass; untestable = false
   const ok = x => typeof x === 'number' && isFinite(x);
   if (!Array.isArray(p) || !ok(p[0]) || !ok(p[1])) return false;
   return (ok(p[2]) ? p.slice(0, 3) : p.slice(0, 2)).every(x => odds * x > 1);
+}
+function otwHistOk(market, histJson, odds) {
+  if (OTW_HIST_EXEMPT.has(market)) return true;
+  let p = null; try { p = JSON.parse(histJson); } catch (_) {}
+  return calcEvHistPass(p, odds);
 }
 const EP_MIN_EV = 10;
 const OUTLIERS_ALL_MARKETS = new Set(['AGS', 'First scorer', 'Cards', 'SOT', 'Assist', 'Shots 1+', 'Shots 2+', 'Shots 3+']);
@@ -261,7 +264,8 @@ const BUILDERS = {
   },
   async 'calc-ev'(ctx) {
     const out = [];
-    for (const b of await betsFrom(['/api/oc-calc-ev', '/api/oc-boost-calc-ev'])) {
+    const [calc, boosts] = await Promise.all([betsFrom(['/api/oc-calc-ev']), betsFrom(['/api/oc-boost-calc-ev'])]);
+    for (const b of [...calc, ...boosts.map(x => ({ ...x, boost: true }))]) {
       if (b.noCalc || kickoffPassed(b.d, b.t)) continue;
       const fair = num(b.ocBbBlendFair);            // fairs source default 'blend' (applyFairsSource)
       if (fair == null || !(fair > 0)) continue;
@@ -276,6 +280,8 @@ const BUILDERS = {
       if (!(odds > 0)) continue;
       const ev = (odds / fair - 1) * 100;
       if (ev < calcEvMinPct(b.mkt)) continue;
+      // index.html "History criteria only" (default on): +EV on each of the player's own seasons.
+      if (!b.boost && !calcEvHistPass(b.histP, odds)) continue;
       out.push({ match: b.match, market: b.mkt, selection: b.sel, bk: bookName(bk), odds, fair, ev, t: b.t, d: b.d, matchId: b.matchId,
         removedKey: 'calc-ev | ' + betKey({ match: b.match, market: b.mkt, selection: b.sel }) });
     }
