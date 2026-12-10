@@ -10762,7 +10762,7 @@ function renderOddscheckerEV(){
   // non-BFEX fair (e.g. 'combo' OC/BB); untagged rows stay, so nothing is hidden by accident.
   // 'wh' = darts N+ checkout boosts priced off William Hill's checkout lines (user exception to BFEX-only, 2026-11-16).
   // 'b365' = darts 100+ checkout / bull finish counts off Bet365's own ladders (bet365-userscript feed, user exception, 2026-11-16).
-  const shown=ocEvBets.map((b,i)=>({b,i})).filter(({b})=>(!b.source||b.source==='bfex'||b.source==='wh'||b.source==='b365')&&!gvKickoffPassed(b.d,b.t)&&!nevHideAtPassed(b)&&((typeof baBookEnabled!=='function')||baBookEnabled(b.bk)));
+  const shown=ocEvBets.map((b,i)=>({b,i})).filter(({b})=>(!b.source||b.source==='bfex'||b.source==='wh'||b.source==='b365'||b.source==='wop')&&!gvKickoffPassed(b.d,b.t)&&!nevHideAtPassed(b)&&((typeof baBookEnabled!=='function')||baBookEnabled(b.bk)));
   const ocSortMode=getBaSort('oc-ev');
   shown.sort((x,y)=>ocSortMode==='time'?(baTimeSortKey(x.b)-baTimeSortKey(y.b)):(y.b.ev-x.b.ev));
   const countEl=document.getElementById('oc-ev-smeta-count');
@@ -10781,12 +10781,13 @@ function renderOddscheckerEV(){
     // priced off its lay price when £100+ is available there — flagged so it's obvious before betting.
     const matched=b.lowBfex?`<span style="color:var(--red);font-weight:500" title="Thin BFEX market: failed the £200 matched / traded-prices checks, so the fair is the lay price with £100+ available">⚠ ${matchedTxt} <span style="font-size:10px">LAY</span></span>`:matchedTxt;
     const boostIcon=b.boost?'<span class="boost-icon" title="Oddschecker Price Boost" style="margin-right:6px;vertical-align:middle">B</span>':'';
-    const sourceLabel=b.model?'MODEL':b.source==='combo'?'OC/BB':(b.source==='bfex'?'BFEX':(b.source==='wh'?'WH':(b.source==='b365'?'B365':(b.source==='bb'?'BB':(b.source||'')))));
+    const sourceLabel=b.model?'MODEL':b.source==='combo'?'OC/BB':(b.source==='bfex'?'BFEX':(b.source==='wh'?'WH':(b.source==='b365'?'B365':(b.source==='bb'?'BB':(b.source==='wop'?'PIN/BB':(b.source||''))))));
     const bl=b.b365Line;
     const whTip=b.whLine?` title="William Hill O/U ${b.whLine.line}: Over ${Number(b.whLine.over).toFixed(2)} / Under ${Number(b.whLine.under).toFixed(2)} (${b.whLine.margin}% margin), Shin de-vigged"`
       :(bl?` title="${escapeHtml(`Bet365 ${bl.player?bl.player+' ':''}${bl.market}: ${bl.rung} @ ${Number(bl.odds).toFixed(2)}. Margin from the 0 / 1+ pair (${Number(bl.zero).toFixed(2)} / ${Number(bl.one).toFixed(2)}, ${bl.margin}%), power de-vig k=${bl.k}. Read ${bl.scrapedAt?new Date(bl.scrapedAt).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}`)}"`:'');
+    const wopTip=b.source==='wop'?` title="Pinnacle ${Number(b.pinFair).toFixed(2)}, BookieBashing ${Number(b.bbFair).toFixed(2)} (the longer one is used). Staff checked bet365 at ${Number(b.b365Odds).toFixed(2)}."`:'';
     const modelTip=b.model?' title="Independent model fair (Match State model: Betfair correct-score grids + team goal lines, bet365 via Oddschecker as fallback). Not a direct BFEX market price."':'';
-    const fairCell=sourceLabel?`<span${whTip||modelTip}>${b.fair.toFixed(2)} <span style="color:var(--text3);font-size:11px">(${sourceLabel})</span></span>`:b.fair.toFixed(2);
+    const fairCell=sourceLabel?`<span${whTip||modelTip||wopTip}>${b.fair.toFixed(2)} <span style="color:var(--text3);font-size:11px">(${sourceLabel})</span></span>`:b.fair.toFixed(2);
     const modelCmp=(typeof b.modelFair==='number'&&!b.model)?`<div style="font-size:10px;color:var(--text3)" title="What our independent Match State model gives for this market (cross-check; the BFEX fair above is used)">model ${b.modelFair.toFixed(2)}</div>`:((b.model&&typeof b.bfexFair==='number')?`<div style="font-size:10px;color:var(--red)" title="BFEX was too thin / failed the criteria for this market, so the model fair is used. BFEX lay-based fair was ${b.bfexFair.toFixed(2)}">BFEX ${b.bfexFair.toFixed(2)} (thin)</div>`:'');
     // Dutch flag (2026-11-16): this price + the other side of the source line locks a profit.
     const dutchHtml=b.dutch?`<div style="margin-top:3px"><span class="badge" style="background:var(--green-bg,#dcfce7);color:var(--green);font-weight:600" title="Back this at ${b.odds.toFixed(2)} and ${escapeHtml(b.dutch.sel)} at ${Number(b.dutch.odds).toFixed(2)} with ${escapeHtml(b.dutch.bk)}: profit locked whatever happens">DUTCH +${Number(b.dutch.lockPct).toFixed(2)}% vs ${escapeHtml(b.dutch.bk)} ${escapeHtml(b.dutch.sel)} @ ${Number(b.dutch.odds).toFixed(2)}</span></div>`:'';
@@ -11209,7 +11210,7 @@ async function loadOddscheckerEV(){
       'oc-planetsportbet-horse-ev','oc-williamhill-horse-ev',
       'oc-pricedup-football-boost-ev','oc-starsports-football-boost-ev',
       'oc-planetsportbet-football-boost-ev','oc-dragonbet-football-boost-ev',
-      'oc-sportingbet-boost-ev','oc-newbook-boost-ev','oc-betway-boost-ev','oc-grosvenor-boost-ev','oc-ladbrokes-boost-ev',
+      'oc-sportingbet-boost-ev','oc-newbook-boost-ev','oc-betway-boost-ev','oc-grosvenor-boost-ev','oc-ladbrokes-boost-ev','oc-wop-ev',
     ];
     const [r,...secondaryResults]=await Promise.allSettled([
       fetch('/.netlify/functions/oc-ev').then(x=>x.json()),

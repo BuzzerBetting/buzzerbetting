@@ -3607,6 +3607,8 @@ async function runBetslipModel(base64Data, mediaType) {
   return parsed;
 }
 
+require('./wop-routes').mountWopRoutes(router, { getAnthropic, model: BETSLIP_MODEL });
+
 router.post('/parse-betslip', requireAdmin, async (req, res) => {
   const t0 = Date.now();
   try {

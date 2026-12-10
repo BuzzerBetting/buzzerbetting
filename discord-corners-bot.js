@@ -120,6 +120,65 @@ async function pollCatchup() {
   }
 }
 
+// ================== #WhatOddsPaddy bet365 checks (2026-12-10) ==================
+// Posts each Paddy Power combo that is 5%+ EV vs Pinnacle and BookieBashing to the staff channel; staff REPLY
+// with the bet365 bet builder screenshot. All the checking is server-side (wop-routes.js).
+//   DISCORD_WOP_CHANNEL_ID - optional; defaults to the staff channel below
+const wopChannelId = process.env.DISCORD_WOP_CHANNEL_ID || '1580654991843262514';
+const WOP_EMOJI = { passed: '✅', failed: '❌', unreadable: '⚠️', unknown: '❓' };
+let wopPosting = false;
+
+const wopWhen = (iso) => new Date(iso).toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const wopText = (a) => [
+  `**bet365 check needed** · ${a.home} v ${a.away} · ${wopWhen(a.kickoff)}`,
+  a.legs.map(l => `• ${l}`).join('\n'),
+  `Paddy Power **${a.ppOdds.toFixed(2)}** · Pinnacle ${a.pinFair.toFixed(2)} · BB ${a.bbFair.toFixed(2)}`,
+  `bet365 needs to be **${a.maxB365.toFixed(2)} or shorter**. Reply to this message with the bet365 bet builder screenshot.`,
+  `<${a.url}>`,
+].join('\n');
+
+async function postWopAlerts() {
+  if (wopPosting) return;
+  wopPosting = true;
+  try {
+    const d = await (await fetch(`${BASE}/wop/pending`, { headers: HDRS })).json();
+    if (!d.ok || !d.alerts.length) return;
+    const channel = await client.channels.fetch(wopChannelId);
+    for (const a of d.alerts.slice(0, 5)) {   // a few a minute, soonest kickoff first
+      const sent = await channel.send(wopText(a));
+      await fetch(`${BASE}/wop/posted`, { method: 'POST', headers: HDRS, body: JSON.stringify({ key: a.key, message_id: sent.id }) });
+    }
+  } catch (e) {
+    console.error('[discord-wop] posting alerts failed:', e.message);
+  } finally {
+    wopPosting = false;
+  }
+}
+
+client.once('ready', () => {
+  console.log(`[discord-wop] watching channel ${wopChannelId}`);
+  setInterval(postWopAlerts, 60000);
+});
+
+client.on('messageCreate', async (msg) => {
+  if (msg.channelId !== wopChannelId || msg.author.bot) return;
+  const images = [...msg.attachments.values()].filter(isImage);
+  if (!images.length) return;
+  const alertId = msg.reference && msg.reference.messageId;
+  if (!alertId) { await msg.reply('❓ Reply to the bet alert with the screenshot, so I know which bet it is.').catch(() => {}); return; }
+  try {
+    const r = await fetch(`${BASE}/wop/screenshot`, { method: 'POST', headers: HDRS,
+      body: JSON.stringify({ alert_message_id: alertId, image_url: images[0].url, posted_by: msg.author.username }) });
+    const d = await r.json();
+    console.log(`[discord-wop] ${msg.author.tag}: ${d.status} (${d.note})`);
+    await msg.react(WOP_EMOJI[d.status] || '❓').catch(() => {});
+    await msg.reply(`${WOP_EMOJI[d.status] || '❓'} ${d.note || d.error}`).catch(() => {});
+  } catch (e) {
+    console.error('[discord-wop] screenshot check failed:', e.message);
+    await msg.reply('⚠️ The check failed on the server. Send it again in a minute.').catch(() => {});
+  }
+});
+
 client.login(TOKEN);
 
 // ================== GROSVENOR (Outliers channel) ==================

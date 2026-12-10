@@ -413,6 +413,13 @@ app.get('/api/darts-bb-ev', (req, res) => {
   }
 });
 
+// GET /api/wop-ev (2026-12-10) — Paddy Power #WhatOddsPaddy combos that passed the Pinnacle + BookieBashing 5%
+// test AND the staff bet365 screenshot check (wop-routes.js). Merged into "Normal +EV".
+app.get('/api/wop-ev', (req, res) => {
+  try { res.json({ ok: true, updated: new Date().toISOString(), bets: require('./wop-routes').liveBets() }); }
+  catch (e) { res.json({ ok: false, error: e.message }); }
+});
+
 // GET /api/darts-boost-ev — darts boosted doubles/trebles from the Tampermonkey-fed books,
 // written by oc-scraper's darts_boost_ev_scan.py. Merged into "Normal +EV" client-side.
 const DARTS_BOOST_EV_PATH = require('path').join(__dirname, 'oc-scraper', 'data', 'darts_boost_ev_bets.json');

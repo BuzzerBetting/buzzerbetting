@@ -152,6 +152,7 @@ const NORMAL_EV_ROUTES = [
   '/api/pricedup-football-boost-ev', '/api/starsports-football-boost-ev',
   '/api/planetsportbet-football-boost-ev', '/api/dragonbet-football-boost-ev',
   '/api/sportingbet-boost-ev', '/api/newbook-boost-ev', '/api/betway-boost-ev', '/api/grosvenor-boost-ev', '/api/ladbrokes-boost-ev',
+  '/api/wop-ev',
 ];
 async function betsFrom(paths) {
   const res = await Promise.all(paths.map(getJson));
@@ -247,11 +248,12 @@ const BUILDERS = {
     bets = mergeDuplicates(bets);
     // 'wh' = darts N+ checkout boosts off William Hill's checkout lines (user exception, 2026-11-16).
     // 'b365' = darts 100+ checkout / bull finish counts off Bet365's ladders (bet365-userscript, 2026-11-16).
-    return bets.filter(b => (!b.source || b.source === 'bfex' || b.source === 'wh' || b.source === 'b365') && !kickoffPassed(b.d, b.t) && ctx.bookOk(b.bk))
+    return bets.filter(b => (!b.source || b.source === 'bfex' || b.source === 'wh' || b.source === 'b365' || b.source === 'wop') && !kickoffPassed(b.d, b.t) && ctx.bookOk(b.bk))
       .map(b => {
         const notes = [];
         // 2026-11-15: thin BFEX market, fair is the lay price with £100+ available — flag it.
         if (b.lowBfex) notes.push(`⚠️ fair = BFEX lay price (thin market, £${Math.round(num(b.matched) || 0)} matched)`);
+        if (b.source === 'wop') notes.push(`fairs: Pinnacle ${num(b.pinFair)}, BB ${num(b.bbFair)} · bet365 checked at ${num(b.b365Odds)}`);
         if (b.model) notes.push('🧮 fair = independent Match State model' + (num(b.bfexFair) ? ` (BFEX fair ${num(b.bfexFair)} failed the criteria)` : ''));
         else if (num(b.modelFair)) notes.push(`model cross-check: ${num(b.modelFair)}`);
         if (b.source === 'wh' && b.whLine) notes.push(`fair = William Hill O/U ${b.whLine.line} (${num(b.whLine.over)}/${num(b.whLine.under)}), Shin de-vig`);
