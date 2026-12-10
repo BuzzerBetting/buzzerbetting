@@ -69,20 +69,31 @@ const OM_QUERY = `query GetBestMatches($ratingType: String!, $bookmaker: [String
 }
 `;
 const WINDOW_SECONDS = 8 * 86400; // 8 days of "updated within" — comfortably covers the 5-day fodder window
-const CAP = 4000; // observed ~1500 rows for skybet+soccer+match-odds today; well under this
+const PAGE = 500; // OddsMonkey rejects any larger limit ("limit must not exceed 500")
+const CAP = 4000; // total rows to page through; skybet+soccer+match-odds is ~1500
 
 let cache = null; // { ts, rows }
 const TTL_MS = 3 * 60 * 1000;
 
 async function fetchRaw() {
+  const all = [];
+  for (let skip = 0; skip < CAP; skip += PAGE) {
+    const rows = await fetchPage(skip);
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+
+async function fetchPage(skip) {
   const body = JSON.stringify({
     operationName: 'GetBestMatches',
     variables: {
       bookmaker: ['skybet'], exchange: ['betfairexchange'],
       minRating: null, maxRating: '100', timeframeStart: null, timeframeEnd: null,
-      searchByEventName: null, limit: CAP, cap: CAP, updatedWithinSeconds: WINDOW_SECONDS,
+      searchByEventName: null, limit: PAGE, cap: CAP, updatedWithinSeconds: WINDOW_SECONDS,
       excludeDraw: false, minLiquidity: null, ratingType: 'rating', minOdds: null, maxOdds: null,
-      permittedMarketGroups: ['match-odds'], permittedSports: ['soccer'], skip: 0,
+      permittedMarketGroups: ['match-odds'], permittedSports: ['soccer'], skip,
       permittedEventGroups: [], commissionRates: [], permittedCountries: [], permittedEventIds: [],
     },
     query: OM_QUERY,
