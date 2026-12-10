@@ -160,6 +160,19 @@ client.once('ready', () => {
   setInterval(postWopAlerts, 60000);
 });
 
+// ✅/❌ on the original alert, so the channel shows at a glance what has been checked. A re-sent
+// screenshot can change the verdict, so the bot's own opposite mark comes off first.
+async function markAlert(channel, alertId, emoji) {
+  try {
+    const alert = await channel.messages.fetch(alertId);
+    const other = emoji === WOP_EMOJI.passed ? WOP_EMOJI.failed : WOP_EMOJI.passed;
+    await alert.reactions.cache.get(other)?.users.remove(client.user.id);
+    await alert.react(emoji);
+  } catch (e) {
+    console.error('[discord-wop] could not mark the alert:', e.message);
+  }
+}
+
 client.on('messageCreate', async (msg) => {
   if (msg.channelId !== wopChannelId || msg.author.bot) return;
   const images = [...msg.attachments.values()].filter(isImage);
@@ -173,6 +186,7 @@ client.on('messageCreate', async (msg) => {
     console.log(`[discord-wop] ${msg.author.tag}: ${d.status} (${d.note})`);
     await msg.react(WOP_EMOJI[d.status] || '❓').catch(() => {});
     await msg.reply(`${WOP_EMOJI[d.status] || '❓'} ${d.note || d.error}`).catch(() => {});
+    if (d.status === 'passed' || d.status === 'failed') await markAlert(msg.channel, alertId, WOP_EMOJI[d.status]);
   } catch (e) {
     console.error('[discord-wop] screenshot check failed:', e.message);
     await msg.reply('⚠️ The check failed on the server. Send it again in a minute.').catch(() => {});
