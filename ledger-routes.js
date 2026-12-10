@@ -770,6 +770,10 @@ router.patch('/accounts/:id', (req, res) => {
     const { status, note, label, account_name, balance } = req.body;
     if (typeof balance === 'number' && balance < 0) return res.status(400).json({ ok: false, error: 'Balance cannot be set below £0' });
     const updated = doUpdate(req.params.id, status, note, label, account_name, balance, req.username);
+    if (typeof req.body.freeze_gubbed === 'boolean') {
+      db.prepare(`UPDATE accounts SET freeze_gubbed = ?, updated_at = datetime('now') WHERE id = ?`).run(req.body.freeze_gubbed ? 1 : 0, req.params.id);
+      updated.freeze_gubbed = req.body.freeze_gubbed ? 1 : 0;
+    }
     res.json({ ok: true, account: updated });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
