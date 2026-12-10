@@ -44,6 +44,22 @@ function legText(leg, home, away) {
   return `${who} ${leg.n}+ ${leg.stat}`;
 }
 
+// One bet365 check per game for each type of bet (2026-12-10, user): "Ipswich 1+ goals & 5+ corners" and "2+ & 6+"
+// are the same type, so only one goes to staff; adding Newcastle cards makes a different type.
+const family = r => `${r.home}|${r.away}|${r.kickoff}|` + JSON.parse(r.legs).map(l => `${l.stat} ${l.side}`).sort().join(',');
+const size = r => JSON.parse(r.legs).reduce((a, l) => a + l.n, 0);
+
+// The qualifying rows to post: none from a type already posted; otherwise the lowest lines (best value if tied).
+function toAlert(qualifying, alreadyPosted) {
+  const done = new Set(alreadyPosted.map(family)), pick = new Map();
+  const ev = r => r.pp_odds / Math.max(r.pin_fair, r.bb_fair);
+  for (const r of qualifying) {
+    const f = family(r), cur = pick.get(f);
+    if (!done.has(f) && (!cur || size(r) < size(cur) || (size(r) === size(cur) && ev(r) > ev(cur)))) pick.set(f, r);
+  }
+  return [...pick.values()];
+}
+
 // ---- screenshot ----
 const PROMPT = (home, away) => `You are reading a screenshot of a bet365 football bet builder for ${home} (home) v ${away} (away).
 Respond with ONLY a JSON object, no prose, no markdown fences:
@@ -138,8 +154,9 @@ function mountWopRoutes(router, { getAnthropic, model }) {
 
   // Alerts the bot hasn't posted yet.
   router.get('/wop/pending', (req, res) => {
-    const rows = db.prepare(`SELECT * FROM wop_bets WHERE qualifies = 1 AND alert_msg_id IS NULL`).all()
-      .filter(r => stillLive(r) && Date.parse(r.kickoff) > Date.now() + 5 * 60 * 1000)
+    const open = db.prepare(`SELECT * FROM wop_bets WHERE qualifies = 1 AND alert_msg_id IS NULL`).all()
+      .filter(r => stillLive(r) && Date.parse(r.kickoff) > Date.now() + 5 * 60 * 1000);
+    const rows = toAlert(open, db.prepare(`SELECT home, away, kickoff, legs FROM wop_bets WHERE alert_msg_id IS NOT NULL`).all())
       .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
     res.json({ ok: true, alerts: rows.map(r => ({
       key: r.key, home: r.home, away: r.away, kickoff: r.kickoff, url: r.url, selection: r.selection,
@@ -198,4 +215,4 @@ function liveBets() {
     });
 }
 
-module.exports = { mountWopRoutes, liveBets, judge, failReason };
+module.exports = { mountWopRoutes, liveBets, judge, failReason, toAlert };
