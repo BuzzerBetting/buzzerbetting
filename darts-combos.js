@@ -1,13 +1,12 @@
 // darts-combos.js (2026-12-11, user) — darts "N+ 180s & M+ 100+ checkouts" boosts: Bet365 legs, staff builder check.
 //
 //   1. Boosts come from Sky / Betfair (userscript) and Paddy Power (server scan).
-//   2. Each leg is de-vigged off Bet365's own ladders and multiplied with NO correlation. Break-even or better
-//      goes to the bet-checking channel (the legs move together, so the real fair is shorter than this).
+//   2. Screen (user, 2026-12-11): the boost beats the two bet365 singles multiplied together -> bet-checking channel.
+//      The fair is each leg de-vigged off bet365's ladders and multiplied.
 //   3. Staff reply with the Bet365 bet builder screenshot. Correlation factor = builder price / (single x single).
 //   4. Fair = de-vigged fair x factor. 5%+ against it -> Normal +EV.
 // Same channel, reply flow and ticks as WhatOddsPaddy (wop-routes.js hands over to this).
 
-const SCREEN_MIN_EV = 1.0;     // before correlation
 const POST_MIN_EV = 1.05;      // after correlation
 const FACTOR_RANGE = [0.6, 1.2];
 const B365_MAX_AGE_MIN = 200;  // far-off matches are re-read every 3h
@@ -141,7 +140,7 @@ function create(db) {
       `**bet365 check needed (darts)** · ${c.event} · ${when}`,
       `Bet Builder: **${legText(c)}**`,
       c.books.map(b => `${b.book} **${money(b.odds)}**`).join(' · '),
-      `Fair with no correlation ${money(c.indep)} (bet365 singles ${money(c.o180)} and ${money(c.oCk)}). Builder needs to be ${money(maxBuilder(c))} or shorter.`,
+      `bet365 singles ${money(c.o180)} x ${money(c.oCk)} = ${money(c.o180 * c.oCk)}. Fair with no correlation ${money(c.indep)}. Builder needs to be ${money(maxBuilder(c))} or shorter.`,
       'Reply with the bet365 bet builder screenshot.',
     ].join('\n');
   }
@@ -151,7 +150,7 @@ function create(db) {
     const checked = new Set(db.prepare('SELECT type FROM darts_combos WHERE alert_msg_id IS NOT NULL').all().map(r => r.type));
     const pick = new Map();
     for (const c of candidates()) {
-      if (c.best / c.indep < SCREEN_MIN_EV || checked.has(c.type) || c.kickoff < Date.now() + 5 * 60000) continue;
+      if (c.best <= c.o180 * c.oCk || checked.has(c.type) || c.kickoff < Date.now() + 5 * 60000) continue;
       const cur = pick.get(c.type);
       if (!cur || c.n + c.m < cur.n + cur.m) pick.set(c.type, c);
     }
