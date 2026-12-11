@@ -5977,7 +5977,9 @@ router.get('/bet365-props/targets', async (req, res) => {
       return {
         names: [flip(e.home), flip(e.away)], start: e.date, league: e.league && e.league.name,
         url: _b365Targets.urls.get(String(e.id)).replace(/\/I\d+\/(P\d+\/)?$/, '/I4/'),
-        tabs: [...new Set([...(hits || []).map(b => b.tab), '180s'])],
+        // 2026-12-11 (user): every televised match gets both tabs read, boosted or not, so we have
+        // Bet365's own prices. Modus stays 180s-only unless a boost needs more.
+        tabs: [...new Set([...(hits || []).map(b => b.tab), ...(/modus/i.test((e.league && e.league.name) || '') ? [] : ['Extra']), '180s'])],
         ...(hits ? { boosts: hits.map(b => `${b.book}: ${b.selection}`) } : {}),
       };
     }).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
