@@ -3,7 +3,8 @@
 //   1. Boosts come from Sky / Betfair (userscript) and Paddy Power (server scan).
 //   2. Screen (user, 2026-12-11): the boost beats the two bet365 singles multiplied together -> bet-checking channel.
 //      The fair is each leg de-vigged off bet365's ladders and multiplied.
-//   3. Staff reply with the Bet365 bet builder screenshot. Correlation factor = builder price / (single x single).
+//   3. Staff reply with the Bet365 bet builder screenshot. Correlation factor = builder price / (the leg prices
+//      on that screenshot multiplied); the last scraped leg price stands in only where the screenshot lacks one.
 //   4. Fair = de-vigged fair x factor. 5%+ against it -> Normal +EV.
 // Same channel, reply flow and ticks as WhatOddsPaddy (wop-routes.js hands over to this).
 
@@ -168,13 +169,14 @@ function create(db) {
   const prompt = row => `You are reading a screenshot of a bet365 darts bet builder for ${row.event}.
 Respond with ONLY a JSON object, no prose, no markdown fences:
 {"oddsDecimal": number|null, "oddsFractional": string|null,
- "legs": [{"stat": "180s"|"checkouts"|"other", "player": string|null, "min": integer|null, "text": string}]}
+ "legs": [{"stat": "180s"|"checkouts"|"other", "player": string|null, "min": integer|null, "text": string, "oddsDecimal": number|null, "oddsFractional": string|null}]}
 Rules:
 - One entry per selection, "text" being the wording as shown.
 - "180s" is a count of 180s. "checkouts" is a count of 100+ checkouts. Anything else is "other", including 1st set legs.
 - "min" is the smallest count that wins the leg: "Over 5.5" = 6, "2+" = 2.
 - "player" is the player's name, or null for a total across the whole match.
-- "oddsDecimal" is the combined bet builder price. null if you cannot see one. Never guess.`;
+- The top-level odds are the combined bet builder price. Each leg's odds are that selection's own price, only if it is shown for that selection; never work one out from the combined price.
+- null for any price you cannot see. Never guess.`;
 
   function parseOdds(p) {
     if (Number(p.oddsDecimal) > 1) return Number(p.oddsDecimal);
@@ -188,17 +190,18 @@ Rules:
     if (!c) return { verdict: 'failed', note: 'No longer available: the boost has gone, the match has started, or bet365 has not been read lately.' };
     const who = l => (row.player ? l.player && surname(l.player) === surname(row.player) : !l.player);
     const legs = parsed.legs || [];
-    const ok = legs.length === 2 && legs.some(l => l.stat === '180s' && l.min === row.n && who(l))
-      && legs.some(l => l.stat === 'checkouts' && l.min === row.m && who(l));
-    if (!ok) return { verdict: 'unreadable', note: `The selections don't match. I need: ${legText(c)}. Send a new screenshot.` };
+    const l180 = legs.find(l => l.stat === '180s' && l.min === row.n && who(l));
+    const lCk = legs.find(l => l.stat === 'checkouts' && l.min === row.m && who(l));
+    if (legs.length !== 2 || !l180 || !lCk) return { verdict: 'unreadable', note: `The selections don't match. I need: ${legText(c)}. Send a new screenshot.` };
     const odds = parseOdds(parsed);
     if (!odds) return { verdict: 'unreadable', note: "I can't see the bet builder price. Send a new screenshot." };
-    const factor = odds / (c.o180 * c.oCk);
+    const o180 = parseOdds(l180) || c.o180, oCk = parseOdds(lCk) || c.oCk;
+    const factor = odds / (o180 * oCk);
     if (factor < FACTOR_RANGE[0] || factor > FACTOR_RANGE[1]) {
-      return { verdict: 'unreadable', odds, note: `bet365 ${money(odds)} doesn't fit singles of ${money(c.o180)} and ${money(c.oCk)}. Check the price and send it again.` };
+      return { verdict: 'unreadable', odds, note: `bet365 ${money(odds)} doesn't fit singles of ${money(o180)} and ${money(oCk)}. Check the price and send it again.` };
     }
     const fair = c.indep * factor, ev = (c.best / fair - 1) * 100;
-    const sums = `bet365 builder ${money(odds)}, correlation ${factor.toFixed(2)}, fair ${money(fair)}`;
+    const sums = `bet365 legs ${money(o180)} x ${money(oCk)} = ${money(o180 * oCk)}, builder ${money(odds)}, correlation ${factor.toFixed(2)}, fair ${money(fair)}`;
     return c.best / fair >= POST_MIN_EV
       ? { verdict: 'passed', odds, factor, note: `${sums}: +${ev.toFixed(1)}% at ${money(c.best)}. Added to Normal +EV.` }
       : { verdict: 'failed', odds, factor, note: `${sums}: only ${ev.toFixed(1)}% at ${money(c.best)}.` };
