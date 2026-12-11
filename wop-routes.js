@@ -6,6 +6,7 @@
 //   4. bet365 must be 10%+ shorter than the LOWER of the two fairs -> the bet shows in Normal +EV (liveBets).
 // Mounted on the ledger router (x-ledger-key). Every bet365 price staff send is kept (wop_checks).
 const db = require('./ledger-db');
+const darts = require('./darts-combos').create(db);   // darts combo boosts share the channel and reply flow
 
 const MIN_EV = 1.05;            // PP odds >= 1.05 x each fair
 const B365_MAX_OF_FAIR = 0.90;  // bet365 <= 90% of the lower fair
@@ -158,17 +159,18 @@ function mountWopRoutes(router, { getAnthropic, model }) {
       .filter(r => stillLive(r) && Date.parse(r.kickoff) > Date.now() + 5 * 60 * 1000);
     const rows = toAlert(open, db.prepare(`SELECT home, away, kickoff, legs FROM wop_bets WHERE alert_msg_id IS NOT NULL`).all())
       .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
-    res.json({ ok: true, alerts: rows.map(r => ({
+    res.json({ ok: true, alerts: [...darts.pending(), ...rows.map(r => ({
       key: r.key, home: r.home, away: r.away, kickoff: r.kickoff, url: r.url, selection: r.selection,
       legs: JSON.parse(r.legs).map(l => legText(l, r.home, r.away)),
       ppOdds: r.pp_odds, pinFair: r.pin_fair, bbFair: r.bb_fair, maxB365: maxB365(r),
-    })) });
+    }))] });
   });
 
   router.post('/wop/posted', (req, res) => {
     const { key, message_id } = req.body || {};
     if (!key || !message_id) return res.status(400).json({ ok: false, error: 'key and message_id required' });
-    db.prepare(`UPDATE wop_bets SET alert_msg_id = ?, alerted_at = datetime('now') WHERE key = ?`).run(message_id, key);
+    if (String(key).startsWith('darts|')) darts.posted(key, message_id);
+    else db.prepare(`UPDATE wop_bets SET alert_msg_id = ?, alerted_at = datetime('now') WHERE key = ?`).run(message_id, key);
     res.json({ ok: true });
   });
 
@@ -177,6 +179,13 @@ function mountWopRoutes(router, { getAnthropic, model }) {
     if (!alert_message_id || !image_url) return res.status(400).json({ ok: false, error: 'alert_message_id and image_url required' });
     try {
       const row = db.prepare(`SELECT * FROM wop_bets WHERE alert_msg_id = ?`).get(alert_message_id);
+      const dartsRow = !row && darts.byAlert(alert_message_id);
+      if (dartsRow) {
+        const ai = getAnthropic();
+        if (!ai) return res.json({ ok: true, status: 'unreadable', note: 'Screenshot reading is not set up on the server.' });
+        const out = await darts.screenshot(dartsRow, { client: ai, model, imageUrl: image_url, postedBy: posted_by });
+        return res.json({ ok: true, status: out.verdict, note: out.note });
+      }
       if (!row) return res.json({ ok: true, status: 'unknown', note: "That isn't one of my bet alerts. Reply to the alert for this bet." });
       const client = getAnthropic();
       if (!client) return res.json({ ok: true, status: 'unreadable', note: 'Screenshot reading is not set up on the server.' });
@@ -200,7 +209,7 @@ function mountWopRoutes(router, { getAnthropic, model }) {
 
 // Normal +EV rows: passed the bet365 check and still passing every test now.
 function liveBets() {
-  return db.prepare(`SELECT * FROM wop_bets WHERE verdict = 'passed' AND qualifies = 1`).all()
+  return [...darts.liveBets(), ...db.prepare(`SELECT * FROM wop_bets WHERE verdict = 'passed' AND qualifies = 1`).all()
     .filter(r => stillLive(r) && r.b365_odds <= maxB365(r))
     .map(r => {
       const ko = new Date(r.kickoff);
@@ -212,7 +221,7 @@ function liveBets() {
         ev: +((r.pp_odds / fair - 1) * 100).toFixed(2), conf: 'green', source: 'wop', url: r.url,
         pinFair: r.pin_fair, bbFair: r.bb_fair, b365Odds: r.b365_odds,
       };
-    });
+    })];
 }
 
 module.exports = { mountWopRoutes, liveBets, judge, failReason, toAlert };

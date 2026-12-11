@@ -145,7 +145,7 @@ async function postWopAlerts() {
     if (!d.ok || !d.alerts.length) return;
     const channel = await client.channels.fetch(wopChannelId);
     for (const a of d.alerts.slice(0, 5)) {   // a few a minute, soonest kickoff first
-      const sent = await channel.send(wopText(a));
+      const sent = await channel.send(a.text || wopText(a));   // darts combos arrive pre-worded
       await fetch(`${BASE}/wop/posted`, { method: 'POST', headers: HDRS, body: JSON.stringify({ key: a.key, message_id: sent.id }) });
     }
   } catch (e) {

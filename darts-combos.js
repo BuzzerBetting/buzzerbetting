@@ -1,0 +1,254 @@
+// darts-combos.js (2026-12-11, user) — darts "N+ 180s & M+ 100+ checkouts" boosts: Bet365 legs, staff builder check.
+//
+//   1. Boosts come from Sky / Betfair (userscript) and Paddy Power (server scan).
+//   2. Each leg is de-vigged off Bet365's own ladders and multiplied with NO correlation. Break-even or better
+//      goes to the bet-checking channel (the legs move together, so the real fair is shorter than this).
+//   3. Staff reply with the Bet365 bet builder screenshot. Correlation factor = builder price / (single x single).
+//   4. Fair = de-vigged fair x factor. 5%+ against it -> Normal +EV.
+// Same channel, reply flow and ticks as WhatOddsPaddy (wop-routes.js hands over to this).
+
+const SCREEN_MIN_EV = 1.0;     // before correlation
+const POST_MIN_EV = 1.05;      // after correlation
+const FACTOR_RANGE = [0.6, 1.2];
+const B365_MAX_AGE_MIN = 200;  // far-off matches are re-read every 3h
+const SOURCES = [
+  { table: 'sky_darts_props', book: 'Sky Bet', maxAgeMin: 200 },
+  { table: 'bfsb_darts_props', book: 'Betfair Sportsbook', maxAgeMin: 200 },
+  { table: 'pp_darts_props', book: 'Paddy Power', maxAgeMin: 30 },
+];
+
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9+. ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const surname = s => norm(s).split(' ').pop() || '';
+const eventKey = e => String(e || '').split(/\s+vs?\.?\s+/i).map(surname).filter(Boolean).sort().join('-');
+const money = x => Number(x).toFixed(2);
+
+const PLAYER_RE = /^(.+?) to (?:throw|hit) (\d+)\+ 180'?s? (?:&|and) (?:have |hit )?(\d+)\+ 100\+ checkouts?(?: in the match)?$/i;
+const MATCH_RE = /^(\d+)\+ 180'?s? (?:&|and) (\d+)\+ 100\+ checkouts?(?: in the match)?$/i;
+function parseBoost(selection) {
+  const s = String(selection || '').replace(/\s+/g, ' ').trim();
+  let m = PLAYER_RE.exec(s);
+  if (m) return { player: m[1].trim(), n: +m[2], m: +m[3] };
+  m = MATCH_RE.exec(s);
+  return m ? { player: null, n: +m[1], m: +m[2] } : null;
+}
+
+// ---- bet365 legs ----
+// Over/Under pair -> proportional de-vig.
+function leg180(rows, player, n) {
+  const line = n - 0.5, sides = {};
+  for (const r of rows) {
+    if (player) {
+      if (!/^(alternative )?player 180s$/i.test(r.market) || surname(r.player) !== surname(player)) continue;
+      const x = /^(o|over|u|under)\s*([\d.]+)$/i.exec(String(r.selection).trim());
+      if (x && Number(x[2]) === line) sides[x[1][0].toLowerCase()] = r.odds;
+    } else {
+      if (!/^(alternative )?total 180s$/i.test(r.market) || Number(r.player) !== line) continue;
+      sides[String(r.selection).trim()[0].toLowerCase()] = r.odds;
+    }
+  }
+  if (!(sides.o > 1 && sides.u > 1)) return null;
+  return { p: (1 / sides.o) / (1 / sides.o + 1 / sides.u), odds: sides.o };
+}
+// "0" / "1+" / "N+" ladder -> power de-vig fitted on the 0 / 1+ pair (same method as oc/darts_props.py).
+function legCheckouts(rows, player, m) {
+  const ladder = {};
+  for (const r of rows) {
+    if (player) {
+      if (!/^player total 100\+ checkouts$/i.test(r.market) || surname(r.player) !== surname(player)) continue;
+    } else if (!/^total 100\+ checkouts in match$/i.test(r.market)) continue;
+    ladder[String(r.selection).replace(/\s+/g, '')] = r.odds;
+  }
+  const o0 = ladder['0'], o1 = ladder['1+'], on = ladder[`${m}+`];
+  if (!(o0 > 1 && o1 > 1 && on > 1)) return null;
+  let lo = 0.5, hi = 3;
+  for (let i = 0; i < 60; i++) {
+    const k = (lo + hi) / 2;
+    if ((1 / o0) ** k + (1 / o1) ** k > 1) lo = k; else hi = k;
+  }
+  return { p: (1 / on) ** lo, odds: on };
+}
+
+// "11 Dec 21:00" (UK time, as bet365 shows it) -> ms
+function ukTime(text, now) {
+  const x = /(\d{1,2}) ([A-Za-z]{3}) (\d{1,2}):(\d{2})/.exec(text || '');
+  if (!x) return null;
+  const month = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(x[2].toLowerCase());
+  let year = new Date(now).getUTCFullYear();
+  if (Date.UTC(year, month, +x[1]) < now - 30 * 86400000) year++;
+  const guess = Date.UTC(year, month, +x[1], +x[3], +x[4]);
+  const ukHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(guess));
+  return guess - ((ukHour - +x[3] + 24) % 24) * 3600000;
+}
+
+function create(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS darts_combos (
+    key TEXT PRIMARY KEY, type TEXT, event TEXT, player TEXT, n INTEGER, m INTEGER, kickoff INTEGER,
+    alert_msg_id TEXT, alerted_at TEXT, factor REAL, b365_builder REAL, verdict TEXT, verdict_note TEXT, verdict_at TEXT,
+    image_url TEXT, posted_by TEXT, parsed TEXT
+  )`);
+
+  const fresh = (table, minutes) => {
+    try { return db.prepare(`SELECT * FROM ${table} WHERE julianday(scraped_at) > julianday('now', ?)`).all(`-${minutes} minutes`); }
+    catch (_) { return []; }
+  };
+
+  // Every listed combo boost that Bet365 has both legs for.
+  function candidates(now = Date.now()) {
+    const b365 = new Map();
+    for (const r of fresh('bet365_props', B365_MAX_AGE_MIN)) {
+      if (r.sport !== 'darts') continue;
+      const k = eventKey(r.event);
+      if (!b365.has(k)) b365.set(k, []);
+      b365.get(k).push(r);
+    }
+    const out = new Map();
+    for (const src of SOURCES) {
+      for (const r of fresh(src.table, src.maxAgeMin)) {
+        const p = parseBoost(r.selection);
+        if (!p) continue;
+        const ek = eventKey(r.event), rows = b365.get(ek);
+        if (!rows) continue;
+        const type = `darts|${ek}|${p.player ? surname(p.player) : 'match'}`, key = `${type}|${p.n}|${p.m}`;
+        let c = out.get(key);
+        if (!c) {
+          const a = leg180(rows, p.player, p.n), b = legCheckouts(rows, p.player, p.m);
+          if (!a || !b) continue;
+          c = { key, type, ...p, event: r.event.replace(/\s+vs\s+/i, ' v '), selection: r.selection,
+            o180: a.odds, oCk: b.odds, indep: 1 / (a.p * b.p), books: [], kickoff: ukTime(rows[0].kickoff, now) };
+          out.set(key, c);
+        }
+        const start = Date.parse(r.kickoff);
+        if (start) c.kickoff = start;
+        c.books.push({ book: src.book, odds: r.odds, url: r.url });
+      }
+    }
+    for (const c of out.values()) {
+      c.books.sort((a, b) => b.odds - a.odds);
+      c.best = c.books[0].odds;
+    }
+    return [...out.values()].filter(c => c.kickoff > now);
+  }
+
+  const legText = c => c.player
+    ? `${c.player} over ${c.n - 0.5} 180s + ${c.player} ${c.m}+ 100+ checkouts`
+    : `Match over ${c.n - 0.5} 180s + ${c.m}+ 100+ checkouts in the match`;
+  // The longest builder price that still leaves 5% at the best book price.
+  const maxBuilder = c => Math.floor((c.best / POST_MIN_EV / c.indep) * c.o180 * c.oCk * 100) / 100;
+
+  function alertText(c) {
+    const when = new Date(c.kickoff).toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    return [
+      `**bet365 check needed (darts)** · ${c.event} · ${when}`,
+      `Bet Builder: **${legText(c)}**`,
+      c.books.map(b => `${b.book} **${money(b.odds)}**`).join(' · '),
+      `Fair with no correlation ${money(c.indep)} (bet365 singles ${money(c.o180)} and ${money(c.oCk)}). Builder needs to be ${money(maxBuilder(c))} or shorter.`,
+      'Reply with the bet365 bet builder screenshot.',
+    ].join('\n');
+  }
+
+  // One check per match for each type (a player's combo, or the match-total combo): the lowest qualifying lines.
+  function pending() {
+    const checked = new Set(db.prepare('SELECT type FROM darts_combos WHERE alert_msg_id IS NOT NULL').all().map(r => r.type));
+    const pick = new Map();
+    for (const c of candidates()) {
+      if (c.best / c.indep < SCREEN_MIN_EV || checked.has(c.type) || c.kickoff < Date.now() + 5 * 60000) continue;
+      const cur = pick.get(c.type);
+      if (!cur || c.n + c.m < cur.n + cur.m) pick.set(c.type, c);
+    }
+    return [...pick.values()].map(c => {
+      db.prepare(`INSERT INTO darts_combos (key, type, event, player, n, m, kickoff) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET kickoff = excluded.kickoff`).run(c.key, c.type, c.event, c.player, c.n, c.m, c.kickoff);
+      return { key: c.key, text: alertText(c) };
+    });
+  }
+
+  const posted = (key, messageId) =>
+    db.prepare(`UPDATE darts_combos SET alert_msg_id = ?, alerted_at = datetime('now') WHERE key = ?`).run(messageId, key);
+  const byAlert = messageId => db.prepare('SELECT * FROM darts_combos WHERE alert_msg_id = ?').get(messageId);
+
+  const prompt = row => `You are reading a screenshot of a bet365 darts bet builder for ${row.event}.
+Respond with ONLY a JSON object, no prose, no markdown fences:
+{"oddsDecimal": number|null, "oddsFractional": string|null,
+ "legs": [{"stat": "180s"|"checkouts"|"other", "player": string|null, "min": integer|null, "text": string}]}
+Rules:
+- One entry per selection, "text" being the wording as shown.
+- "180s" is a count of 180s. "checkouts" is a count of 100+ checkouts. Anything else is "other", including 1st set legs.
+- "min" is the smallest count that wins the leg: "Over 5.5" = 6, "2+" = 2.
+- "player" is the player's name, or null for a total across the whole match.
+- "oddsDecimal" is the combined bet builder price. null if you cannot see one. Never guess.`;
+
+  function parseOdds(p) {
+    if (Number(p.oddsDecimal) > 1) return Number(p.oddsDecimal);
+    const m = String(p.oddsFractional || '').match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+    return m && +m[2] ? +(m[1] / m[2] + 1).toFixed(3) : null;
+  }
+
+  // { verdict: 'passed'|'failed'|'unreadable', note, odds, factor }
+  function judge(row, parsed) {
+    const c = candidates().find(x => x.key === row.key);
+    if (!c) return { verdict: 'failed', note: 'No longer available: the boost has gone, the match has started, or bet365 has not been read lately.' };
+    const who = l => (row.player ? l.player && surname(l.player) === surname(row.player) : !l.player);
+    const legs = parsed.legs || [];
+    const ok = legs.length === 2 && legs.some(l => l.stat === '180s' && l.min === row.n && who(l))
+      && legs.some(l => l.stat === 'checkouts' && l.min === row.m && who(l));
+    if (!ok) return { verdict: 'unreadable', note: `The selections don't match. I need: ${legText(c)}. Send a new screenshot.` };
+    const odds = parseOdds(parsed);
+    if (!odds) return { verdict: 'unreadable', note: "I can't see the bet builder price. Send a new screenshot." };
+    const factor = odds / (c.o180 * c.oCk);
+    if (factor < FACTOR_RANGE[0] || factor > FACTOR_RANGE[1]) {
+      return { verdict: 'unreadable', odds, note: `bet365 ${money(odds)} doesn't fit singles of ${money(c.o180)} and ${money(c.oCk)}. Check the price and send it again.` };
+    }
+    const fair = c.indep * factor, ev = (c.best / fair - 1) * 100;
+    const sums = `bet365 builder ${money(odds)}, correlation ${factor.toFixed(2)}, fair ${money(fair)}`;
+    return c.best / fair >= POST_MIN_EV
+      ? { verdict: 'passed', odds, factor, note: `${sums}: +${ev.toFixed(1)}% at ${money(c.best)}. Added to Normal +EV.` }
+      : { verdict: 'failed', odds, factor, note: `${sums}: only ${ev.toFixed(1)}% at ${money(c.best)}.` };
+  }
+
+  async function screenshot(row, { client, model, imageUrl, postedBy }) {
+    const img = await fetch(imageUrl);
+    if (!img.ok) throw new Error(`image download failed (HTTP ${img.status})`);
+    const data = Buffer.from(await img.arrayBuffer()).toString('base64');
+    const type = img.headers.get('content-type') || '';
+    const media_type = /jpe?g/i.test(type) ? 'image/jpeg' : /webp/i.test(type) ? 'image/webp' : 'image/png';
+    const msg = await client.messages.create({
+      model, max_tokens: 1024, output_config: { effort: 'low' },
+      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type, data } }, { type: 'text', text: prompt(row) }] }],
+    });
+    const text = (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+    const parsed = JSON.parse((text.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    const out = judge(row, parsed);
+    if (out.verdict !== 'unreadable') {
+      db.prepare(`UPDATE darts_combos SET factor = ?, b365_builder = ?, verdict = ?, verdict_note = ?, verdict_at = datetime('now'),
+        image_url = ?, posted_by = ?, parsed = ? WHERE key = ?`)
+        .run(out.factor || null, out.odds || null, out.verdict, out.note, imageUrl, postedBy || null, JSON.stringify(parsed), row.key);
+    }
+    return out;
+  }
+
+  // Normal +EV rows: passed checks, re-priced off current bet365 legs and current book prices.
+  function liveBets() {
+    const done = new Map(db.prepare(`SELECT key, factor, b365_builder FROM darts_combos WHERE verdict = 'passed'`).all().map(r => [r.key, r]));
+    if (!done.size) return [];
+    const out = [];
+    for (const c of candidates()) {
+      const chk = done.get(c.key);
+      if (!chk) continue;
+      const fair = c.indep * chk.factor, ko = new Date(c.kickoff);
+      for (const b of c.books) {
+        if (b.odds / fair < POST_MIN_EV) continue;
+        out.push({
+          t: ko.toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' }),
+          d: ko.toLocaleDateString('en-CA', { timeZone: 'Europe/London' }),
+          match: c.event, mkt: 'Darts Bet Builder', sel: c.selection, bk: b.book, odds: b.odds, fair: +fair.toFixed(2),
+          ev: +((b.odds / fair - 1) * 100).toFixed(2), conf: 'green', source: 'b365', url: b.url || null,
+        });
+      }
+    }
+    return out;
+  }
+
+  return { candidates, pending, posted, byAlert, judge, screenshot, liveBets };
+}
+
+module.exports = { create, parseBoost, leg180, legCheckouts, eventKey, ukTime };
