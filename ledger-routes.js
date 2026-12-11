@@ -5979,7 +5979,9 @@ router.get('/bet365-props/targets', async (req, res) => {
         url: _b365Targets.urls.get(String(e.id)).replace(/\/I\d+\/(P\d+\/)?$/, '/I4/'),
         // 2026-12-11 (user): every televised match gets both tabs read, boosted or not, so we have
         // Bet365's own prices. Modus stays 180s-only unless a boost needs more.
-        tabs: [...new Set([...(hits || []).map(b => b.tab), ...(/modus/i.test((e.league && e.league.name) || '') ? [] : ['Extra']), '180s'])],
+        // The Set tab (Total Sets / Alternative Total Sets) only exists where matches are played in sets.
+        tabs: [...new Set([...(hits || []).map(b => b.tab), ...(/modus/i.test((e.league && e.league.name) || '') ? [] : ['Extra']),
+          ...(/world championship/i.test((e.league && e.league.name) || '') ? ['Set'] : []), '180s'])],
         ...(hits ? { boosts: hits.map(b => `${b.book}: ${b.selection}`) } : {}),
       };
     }).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
