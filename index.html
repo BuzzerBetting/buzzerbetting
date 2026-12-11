@@ -10878,8 +10878,7 @@ function renderOddscheckerEV(){
     // Darts handicaps (2026-12-11): what the same bet is worth dutched across correct scores at best
     // book price. Information only: fair and EV stay on the handicap bet itself.
     const csd=b.csDutch;
-    const csdHtml=csd?`<div style="font-size:11px;color:var(--text2);margin-top:2px;cursor:help" title="${escapeHtml(csd.legs.map(l=>`${l.sel} @ ${Number(l.odds).toFixed(2)} ${l.bk} (${Number(l.stakePct).toFixed(1)}% of stake)`).join('
-'))}">CS dutch (bbp) <b style="color:${csd.odds>b.odds?'var(--green)':'var(--text2)'}">${Number(csd.odds).toFixed(2)}</b></div>`:'';
+    const csdHtml=csd?`<div style="font-size:11px;color:var(--text2);margin-top:2px;cursor:help" title="${escapeHtml(csd.legs.map(l=>`${l.sel} @ ${Number(l.odds).toFixed(2)} ${l.bk} (${Number(l.stakePct).toFixed(1)}% of stake)`).join('\n'))}">CS dutch (bbp) <b style="color:${csd.odds>b.odds?'var(--green)':'var(--text2)'}">${Number(csd.odds).toFixed(2)}</b></div>`:'';
     const pl=baPlacedRow(b.match,b.mkt,b.sel);
     const tr=document.createElement('tr');
     if(pl.placed)tr.className='ba-placed';
