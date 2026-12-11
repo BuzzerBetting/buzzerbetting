@@ -919,6 +919,14 @@ CREATE TABLE IF NOT EXISTS pp_darts_props (
 );
 CREATE INDEX IF NOT EXISTS idx_pp_darts_props_sport ON pp_darts_props(sport, scraped_at);
 `);
+// Sky Bet / Betfair Sportsbook darts boosts + combo cards, read by oc-scraper/skybf-darts-userscript.js (2026-12-11).
+for (const t of ['sky_darts_props', 'bfsb_darts_props']) db.exec(`
+CREATE TABLE IF NOT EXISTS ${t} (
+  event TEXT NOT NULL, sport TEXT, competition TEXT, kickoff TEXT, market TEXT NOT NULL,
+  player TEXT NOT NULL DEFAULT '', selection TEXT NOT NULL, odds REAL, url TEXT, scraped_at TEXT NOT NULL, was_odds REAL,
+  PRIMARY KEY (event, market, player, selection)
+);
+`);
 // Betfred Price Boosts carry a pre-boost "was" price (2026-11-17).
 try { db.exec(`ALTER TABLE betfred_props ADD COLUMN was_odds REAL`); } catch (_) { /* already there */ }
 
