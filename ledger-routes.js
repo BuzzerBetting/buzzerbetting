@@ -3742,7 +3742,7 @@ router.post('/parse-backlay', requireAdmin, async (req, res) => {
         ] }],
       });
       const text = (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
-      try { parsed = JSON.parse(text); } catch (e) { const m = text.match(/{[sS]*}/); parsed = JSON.parse(m ? m[0] : '{}'); }
+      try { parsed = JSON.parse(text); } catch (e) { const m = text.match(/\{[\s\S]*\}/); parsed = JSON.parse(m ? m[0] : '{}'); }
     } catch (e) {
       console.error('[parse-backlay] model call failed:', e && e.message);
       return res.json({ ok: false, error: 'Could not read the screenshot — try a clearer crop.' });
@@ -3755,7 +3755,7 @@ router.post('/parse-backlay', requireAdmin, async (req, res) => {
       backStake: num(parsed.backStake), backOdds: num(parsed.backOdds), backComm: num(parsed.backComm) || 0,
       layOdds: num(parsed.layOdds), layComm: num(parsed.layComm), layStake: num(parsed.layStake),
       liability: num(parsed.liability), profit: num(parsed.profit),
-      snr: /snr/i.test(t), freeSr: /sr/i.test(t) && !/snr/i.test(t),
+      snr: /snr/i.test(t), freeSr: /\bsr\b/i.test(t) && !/snr/i.test(t),
     };
     const warnings = [];
     if (!out.backStake) warnings.push('Back stake not detected.');
@@ -5963,7 +5963,7 @@ router.get('/bet365-props/targets', async (req, res) => {
       }).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
       return res.json({ ok: true, targets, hours });
     }
-    soon = soon.filter(e => /PDC/i.test((e.league && e.league.name) || ''));   // 2026-12-11 (user): Bet365 reads PDC only, no Modus
+    soon = soon.filter(e => /\bPDC\b/i.test((e.league && e.league.name) || ''));   // 2026-12-11 (user): Bet365 reads PDC only, no Modus
     const missing = soon.map(e => String(e.id)).filter(id => !_b365Targets.urls.has(id));
     for (let i = 0; i < missing.length; i += 10) {
       const chunk = await oddsApiGet('odds/multi', { eventIds: missing.slice(i, i + 10).join(','), bookmakers: 'Bet365' });
