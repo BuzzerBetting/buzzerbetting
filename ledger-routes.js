@@ -5963,6 +5963,7 @@ router.get('/bet365-props/targets', async (req, res) => {
       }).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
       return res.json({ ok: true, targets, hours });
     }
+    soon = soon.filter(e => /PDC/i.test((e.league && e.league.name) || ''));   // 2026-12-11 (user): Bet365 reads PDC only, no Modus
     const missing = soon.map(e => String(e.id)).filter(id => !_b365Targets.urls.has(id));
     for (let i = 0; i < missing.length; i += 10) {
       const chunk = await oddsApiGet('odds/multi', { eventIds: missing.slice(i, i + 10).join(','), bookmakers: 'Bet365' });
@@ -5977,10 +5978,9 @@ router.get('/bet365-props/targets', async (req, res) => {
       return {
         names: [flip(e.home), flip(e.away)], start: e.date, league: e.league && e.league.name,
         url: _b365Targets.urls.get(String(e.id)).replace(/\/I\d+\/(P\d+\/)?$/, '/I4/'),
-        // 2026-12-11 (user): every televised match gets both tabs read, boosted or not, so we have
-        // Bet365's own prices. Modus stays 180s-only unless a boost needs more.
+        // 2026-12-11 (user): every PDC match gets its tabs read, boosted or not, so we have Bet365's own prices.
         // The Set tab (Total Sets / Alternative Total Sets) only exists where matches are played in sets.
-        tabs: [...new Set([...(hits || []).map(b => b.tab), ...(/modus/i.test((e.league && e.league.name) || '') ? [] : ['Extra']),
+        tabs: [...new Set([...(hits || []).map(b => b.tab), 'Extra',
           ...(/world championship/i.test((e.league && e.league.name) || '') ? ['Set'] : []), '180s'])],
         ...(hits ? { boosts: hits.map(b => `${b.book}: ${b.selection}`) } : {}),
       };
