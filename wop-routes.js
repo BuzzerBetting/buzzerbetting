@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS wop_checks (
 
 try { db.exec('ALTER TABLE wop_bets ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
 try { db.exec('ALTER TABLE wop_bets ADD COLUMN b365_factor REAL'); } catch (_) {}
+try { db.exec('ALTER TABLE wop_bets ADD COLUMN repost INTEGER NOT NULL DEFAULT 0'); } catch (_) {} // send it even if its type was already checked
 
 const BACK_ON_EV = 1.06;        // a dropped bet needs a bit more than 5% again, so it doesn't flip every scan
 const money = x => Number(x).toFixed(2);
@@ -192,7 +193,8 @@ function mountWopRoutes(router, { getAnthropic, model }) {
   router.get('/wop/pending', (req, res) => {
     const open = db.prepare(`SELECT * FROM wop_bets WHERE qualifies = 1 AND alert_msg_id IS NULL`).all()
       .filter(r => stillLive(r) && Date.parse(r.kickoff) > Date.now() + 5 * 60 * 1000);
-    const rows = toAlert(open, db.prepare(`SELECT home, away, kickoff, legs FROM wop_bets WHERE alert_msg_id IS NOT NULL`).all())
+    const rows = [...open.filter(r => r.repost),
+      ...toAlert(open.filter(r => !r.repost), db.prepare(`SELECT home, away, kickoff, legs FROM wop_bets WHERE alert_msg_id IS NOT NULL OR repost = 1`).all())]
       .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
     const changes = db.prepare(`SELECT * FROM wop_bets WHERE alert_msg_id IS NOT NULL`).all()
       .map(r => { const m = moved(r); return m && { key: r.key, message_id: r.alert_msg_id, ...m }; }).filter(Boolean);
@@ -207,7 +209,7 @@ function mountWopRoutes(router, { getAnthropic, model }) {
     const { key, message_id } = req.body || {};
     if (!key || !message_id) return res.status(400).json({ ok: false, error: 'key and message_id required' });
     if (String(key).startsWith('darts|')) darts.posted(key, message_id);
-    else db.prepare(`UPDATE wop_bets SET alert_msg_id = ?, alerted_at = datetime('now') WHERE key = ?`).run(message_id, key);
+    else db.prepare(`UPDATE wop_bets SET alert_msg_id = ?, alerted_at = datetime('now'), repost = 0 WHERE key = ?`).run(message_id, key);
     res.json({ ok: true });
   });
 
