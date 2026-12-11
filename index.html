@@ -13877,7 +13877,7 @@ function dbcParse(text) {
       bookmaker: g('bookmaker'), betTime: g('bet time'), matchTime: g('match time'),
       notes: (() => { const ix = head.findIndex(h => h.includes('note')); return ix < 0 ? '' : (c[ix] || '').trim(); })(),
     };
-    const cm = r.notes.match(/([CD]d{2,5})/i);
+    const cm = r.notes.match(/\b([CD]\d{2,5})\b/i);
     r.accCode = cm ? cm[1].toUpperCase() : '';
     r.betMs = dbcLondonToMs(r.betTime);
     r.key = [r.betTime, r.race, r.selection, r.odds, r.totalStake].join('|');
