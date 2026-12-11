@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS wop_checks (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );`);
 
+try { db.exec('ALTER TABLE wop_bets ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
+
+const BACK_ON_EV = 1.06;        // a dropped bet needs a bit more than 5% again, so it doesn't flip every scan
 const money = x => Number(x).toFixed(2);
 const maxB365 = r => Math.floor(Math.min(r.pin_fair, r.bb_fair) * B365_MAX_OF_FAIR * 100) / 100;
 
@@ -59,6 +62,22 @@ function toAlert(qualifying, alreadyPosted) {
     if (!done.has(f) && (!cur || size(r) < size(cur) || (size(r) === size(cur) && ev(r) > ev(cur)))) pick.set(f, r);
   }
   return [...pick.values()];
+}
+
+// Posted alerts whose value has gone, or come back, since the channel was last told (2026-12-11, user).
+function moved(r) {
+  if (r.verdict === 'failed' && !r.dropped) return null;                 // already turned down on the bet365 price
+  if (!stillLive(r) || !r.pin_fair || !r.bb_fair) return null;           // started, unlisted or unpriced: say nothing
+  const prices = `Paddy Power ${money(r.pp_odds)}, Pinnacle ${money(r.pin_fair)}, BB ${money(r.bb_fair)}`;
+  const bet365Ok = r.verdict !== 'passed' || r.b365_odds <= maxB365(r);
+  if (!r.dropped) {
+    if (r.qualifies && bet365Ok) return null;
+    const why = failReason(r.pp_odds, r.pin_fair, r.bb_fair) || `bet365 ${money(r.b365_odds)} is no longer 10% under the lower fair`;
+    return { dropped: 1, text: `⛔ **No longer value, don't take it** · ${r.selection}\n${prices}: ${why}.` };
+  }
+  const worst = Math.max(r.pin_fair, r.bb_fair);
+  if (r.verdict === 'failed' || !r.qualifies || !bet365Ok || r.pp_odds < worst * BACK_ON_EV) return null;
+  return { dropped: 0, text: `🔁 **Value again** · ${r.selection}\n${prices}.` };
 }
 
 // ---- screenshot ----
@@ -159,7 +178,9 @@ function mountWopRoutes(router, { getAnthropic, model }) {
       .filter(r => stillLive(r) && Date.parse(r.kickoff) > Date.now() + 5 * 60 * 1000);
     const rows = toAlert(open, db.prepare(`SELECT home, away, kickoff, legs FROM wop_bets WHERE alert_msg_id IS NOT NULL`).all())
       .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
-    res.json({ ok: true, alerts: [...darts.pending(), ...rows.map(r => ({
+    const changes = db.prepare(`SELECT * FROM wop_bets WHERE alert_msg_id IS NOT NULL`).all()
+      .map(r => { const m = moved(r); return m && { key: r.key, message_id: r.alert_msg_id, ...m }; }).filter(Boolean);
+    res.json({ ok: true, changes, alerts: [...darts.pending(), ...rows.map(r => ({
       key: r.key, home: r.home, away: r.away, kickoff: r.kickoff, url: r.url, selection: r.selection,
       legs: JSON.parse(r.legs).map(l => legText(l, r.home, r.away)),
       ppOdds: r.pp_odds, pinFair: r.pin_fair, bbFair: r.bb_fair, maxB365: maxB365(r),
@@ -171,6 +192,13 @@ function mountWopRoutes(router, { getAnthropic, model }) {
     if (!key || !message_id) return res.status(400).json({ ok: false, error: 'key and message_id required' });
     if (String(key).startsWith('darts|')) darts.posted(key, message_id);
     else db.prepare(`UPDATE wop_bets SET alert_msg_id = ?, alerted_at = datetime('now') WHERE key = ?`).run(message_id, key);
+    res.json({ ok: true });
+  });
+
+  router.post('/wop/moved', (req, res) => {
+    const { key, dropped } = req.body || {};
+    if (!key) return res.status(400).json({ ok: false, error: 'key required' });
+    db.prepare(`UPDATE wop_bets SET dropped = ? WHERE key = ?`).run(dropped ? 1 : 0, key);
     res.json({ ok: true });
   });
 
@@ -224,4 +252,4 @@ function liveBets() {
     })];
 }
 
-module.exports = { mountWopRoutes, liveBets, judge, failReason, toAlert };
+module.exports = { mountWopRoutes, liveBets, judge, failReason, toAlert, moved };

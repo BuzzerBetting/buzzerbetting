@@ -5,7 +5,8 @@
 // The maths is BookieBashing's own, from their daily-goals bundle (index-BdYmOyjn.js, 2026-12-10): team goals
 // via bb-calc-lib's deriveTeamXg; match corners from Pinnacle's line when BB carries it, else the spreads; team
 // corners from spreads or Pinnacle's corner handicap, scaled to the match total; cards from booking points.
-// Legs are multiplied (no correlation adjustment: user rule).
+// Legs are multiplied, then BB's own "inclusivity" factors are applied exactly as their tool does, so the figure is
+// the one the user sees on BB (2026-12-11, user: BB showed 6.7 where the plain product was 6.23).
 const fs = require('fs');
 const path = require('path');
 const { deriveTeamXg } = require('./bb-calc-lib');
@@ -117,6 +118,50 @@ function legFair(m, cfg, leg) {
   return null;
 }
 
+// BB's findCoefficients: [index in cfg.inclusivityCoefficients, pairing, stats]
+const COMBOS = [[0, 'total', ['goals', 'corners']], [1, 'total', ['goals', 'cards']], [2, 'total', ['cards', 'corners']],
+  [3, 'total', ['goals', 'cards', 'corners']], [4, 'opposition', ['goals', 'goals']], [5, 'team', ['goals', 'corners']],
+  [6, 'opposition', ['goals', 'corners']], [7, 'team', ['goals', 'cards']], [8, 'opposition', ['goals', 'cards']],
+  [9, 'opposition', ['corners', 'corners']], [10, 'opposition', ['cards', 'corners']], [11, 'opposition', ['cards', 'cards']],
+  [12, 'team', ['cards', 'corners']]];
+
+function comboRows(legs, used, type, stats) {
+  const at = (side, stat) => legs.findIndex((l, i) => !used.has(i) && l.side === side && l.stat === stat);
+  if (type === 'total') {
+    const hit = stats.map(s => at('match', s));
+    return hit.every(i => i >= 0) ? hit : null;
+  }
+  const pairs = type === 'team' ? [['home', 'home'], ['away', 'away']] : [['home', 'away'], ['away', 'home']];
+  for (const [a, b] of pairs) {
+    const i = at(a, stats[0]), j = at(b, stats[1]);
+    if (i >= 0 && j >= 0) return [i, j];
+  }
+  return null;
+}
+
+// Greedy as BB does it: biggest factor first, those legs drop out, repeat; the total is clamped.
+function inclusivity(legs, fairs, cfg) {
+  const coefs = cfg.inclusivityCoefficients || [], limit = cfg.totalInclusivityCoefficients || { min: 1, max: 1 };
+  const used = new Set();
+  let total = 1;
+  for (let round = 0; round < 10 && total < limit.max; round++) {
+    let best = null;
+    for (const [index, type, stats] of COMBOS) {
+      const c = coefs[index];
+      if (!c || (c.a === 0 && c.b === 1)) continue;
+      const rows = comboRows(legs, used, type, stats);
+      if (!rows) continue;
+      const p = rows.reduce((x, i) => x / fairs[i], 1);
+      const k = p <= 1 / c.e ? Math.min(Math.max(p ** +c.a * c.b, c.c), c.d) : 1;
+      if (!best || k > best.k) best = { k, rows };
+    }
+    if (!best) break;
+    total *= best.k;
+    best.rows.forEach(i => used.add(i));
+  }
+  return Math.min(limit.max, Math.max(limit.min, total));
+}
+
 function priceItem(item, list, cfg) {
   const ko = Date.parse(item.kickoff);
   const m = list.find(x => {
@@ -127,7 +172,7 @@ function priceItem(item, list, cfg) {
   const legs = item.legs.map(l => legFair(m, cfg, l));
   const bad = item.legs.find((l, i) => !(legs[i] > 1));
   if (bad) return { error: `bookiebashing has no price for ${bad.side} ${bad.n}+ ${bad.stat}` };
-  return { fair: +legs.reduce((a, b) => a * b, 1).toFixed(4), legs: legs.map(x => +x.toFixed(3)) };
+  return { fair: +(legs.reduce((a, b) => a * b, 1) * inclusivity(item.legs, legs, cfg)).toFixed(4), legs: legs.map(x => +x.toFixed(3)) };
 }
 
 async function main() {
@@ -151,5 +196,5 @@ async function main() {
   process.stdout.write(JSON.stringify(out));
 }
 
-module.exports = { priceItem, legFair };
+module.exports = { priceItem, legFair, inclusivity };
 if (require.main === module) main().catch(e => { console.error(e.message); process.exit(1); });

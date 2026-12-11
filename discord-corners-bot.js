@@ -142,8 +142,18 @@ async function postWopAlerts() {
   wopPosting = true;
   try {
     const d = await (await fetch(`${BASE}/wop/pending`, { headers: HDRS })).json();
-    if (!d.ok || !d.alerts.length) return;
+    if (!d.ok || (!d.alerts.length && !(d.changes || []).length)) return;
     const channel = await client.channels.fetch(wopChannelId);
+    for (const c of (d.changes || []).slice(0, 5)) {   // reply on the original alert when its value goes or returns
+      try {
+        const alert = await channel.messages.fetch(c.message_id);
+        await alert.reply(c.text);
+      } catch (e) {
+        console.error('[discord-wop] could not reply to a moved alert:', e.message);
+        if (e.code !== 10008) continue;               // 10008 = the alert was deleted: stop retrying it
+      }
+      await fetch(`${BASE}/wop/moved`, { method: 'POST', headers: HDRS, body: JSON.stringify({ key: c.key, dropped: c.dropped }) });
+    }
     for (const a of d.alerts.slice(0, 5)) {   // a few a minute, soonest kickoff first
       const sent = await channel.send(a.text || wopText(a));   // darts combos arrive pre-worded
       await fetch(`${BASE}/wop/posted`, { method: 'POST', headers: HDRS, body: JSON.stringify({ key: a.key, message_id: sent.id }) });
