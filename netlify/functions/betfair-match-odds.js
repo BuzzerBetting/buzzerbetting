@@ -57,7 +57,7 @@ const TENNIS_EVENT_TYPE_ID = '2';
 // action=player-win&sport=darts (2026-09-29) — darts boosts on PricedUp/StarSports/etc. Same
 // shape as tennis: "Player v Player" events, a 2-runner MATCH_ODDS, plus a CORRECT_SCORE market
 // whose runners are "<Player> 2-0" / "<Player> 2-1" (sets) — see findPlayerWin's `score`.
-const PLAYER_SPORT_EVENT_TYPE = { tennis: TENNIS_EVENT_TYPE_ID, darts: '3503' };
+const PLAYER_SPORT_EVENT_TYPE = { tennis: TENNIS_EVENT_TYPE_ID, darts: '3503', boxing: '6' };
 
 const CERT = fs.readFileSync('/root/client-2048.crt');
 const KEY  = fs.readFileSync('/root/client-2048.key');
