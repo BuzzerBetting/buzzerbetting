@@ -80,6 +80,16 @@ function ukTime(text, now) {
   return guess - ((ukHour - +x[3] + 24) % 24) * 3600000;
 }
 
+// The odds staff typed with the screenshot: decimals, fractions or "evs", in any order.
+function typedOdds(text) {
+  const out = [];
+  for (const m of String(text || '').replace(/<[^>]*>/g, ' ').matchAll(/(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?|\bev(?:en)?s\b/gi)) {
+    const v = m[1] === undefined ? 2 : m[2] ? +m[1] / +m[2] + 1 : +m[1];
+    if (v > 1) out.push(v);
+  }
+  return out;
+}
+
 function create(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS darts_combos (
     key TEXT PRIMARY KEY, type TEXT, event TEXT, player TEXT, n INTEGER, m INTEGER, kickoff INTEGER,
@@ -142,7 +152,7 @@ function create(db) {
       `Bet Builder: **${legText(c)}**`,
       c.books.map(b => `${b.book} **${money(b.odds)}**`).join(' · '),
       `bet365 singles ${money(c.o180)} x ${money(c.oCk)} = ${money(c.o180 * c.oCk)}. Fair with no correlation ${money(c.indep)}. Builder needs to be ${money(maxBuilder(c))} or shorter.`,
-      'Reply with the bet365 bet builder screenshot.',
+      "Reply with the bet365 bet builder screenshot, and type each leg's odds in the same message.",
     ].join('\n');
   }
 
@@ -185,7 +195,7 @@ Rules:
   }
 
   // { verdict: 'passed'|'failed'|'unreadable', note, odds, factor }
-  function judge(row, parsed) {
+  function judge(row, parsed, text) {
     const c = candidates().find(x => x.key === row.key);
     if (!c) return { verdict: 'failed', note: 'No longer available: the boost has gone, the match has started, or bet365 has not been read lately.' };
     const who = l => (row.player ? l.player && surname(l.player) === surname(row.player) : !l.player);
@@ -195,7 +205,9 @@ Rules:
     if (legs.length !== 2 || !l180 || !lCk) return { verdict: 'unreadable', note: `The selections don't match. I need: ${legText(c)}. Send a new screenshot.` };
     const odds = parseOdds(parsed);
     if (!odds) return { verdict: 'unreadable', note: "I can't see the bet builder price. Send a new screenshot." };
-    const o180 = parseOdds(l180) || c.o180, oCk = parseOdds(lCk) || c.oCk;
+    // typed odds first (only their product matters), then the screenshot's, then the last scrape
+    const typed = typedOdds(text);
+    const [o180, oCk] = typed.length === 2 ? typed : [parseOdds(l180) || c.o180, parseOdds(lCk) || c.oCk];
     const factor = odds / (o180 * oCk);
     if (factor < FACTOR_RANGE[0] || factor > FACTOR_RANGE[1]) {
       return { verdict: 'unreadable', odds, note: `bet365 ${money(odds)} doesn't fit singles of ${money(o180)} and ${money(oCk)}. Check the price and send it again.` };
@@ -207,7 +219,7 @@ Rules:
       : { verdict: 'failed', odds, factor, note: `${sums}: only ${ev.toFixed(1)}% at ${money(c.best)}.` };
   }
 
-  async function screenshot(row, { client, model, imageUrl, postedBy }) {
+  async function screenshot(row, { client, model, imageUrl, postedBy, text }) {
     const img = await fetch(imageUrl);
     if (!img.ok) throw new Error(`image download failed (HTTP ${img.status})`);
     const data = Buffer.from(await img.arrayBuffer()).toString('base64');
@@ -217,9 +229,9 @@ Rules:
       model, max_tokens: 1024, output_config: { effort: 'low' },
       messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type, data } }, { type: 'text', text: prompt(row) }] }],
     });
-    const text = (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-    const parsed = JSON.parse((text.match(/\{[\s\S]*\}/) || ['{}'])[0]);
-    const out = judge(row, parsed);
+    const reply = (msg.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+    const parsed = JSON.parse((reply.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    const out = judge(row, parsed, text);
     if (out.verdict !== 'unreadable') {
       db.prepare(`UPDATE darts_combos SET factor = ?, b365_builder = ?, verdict = ?, verdict_note = ?, verdict_at = datetime('now'),
         image_url = ?, posted_by = ?, parsed = ? WHERE key = ?`)
@@ -253,4 +265,4 @@ Rules:
   return { candidates, pending, posted, byAlert, judge, screenshot, liveBets };
 }
 
-module.exports = { create, parseBoost, leg180, legCheckouts, eventKey, ukTime };
+module.exports = { create, typedOdds, parseBoost, leg180, legCheckouts, eventKey, ukTime };

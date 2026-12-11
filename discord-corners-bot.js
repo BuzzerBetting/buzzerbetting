@@ -133,7 +133,7 @@ const wopText = (a) => [
   `**bet365 check needed** · ${a.home} v ${a.away} · ${wopWhen(a.kickoff)}`,
   a.legs.map(l => `• ${l}`).join('\n'),
   `Paddy Power **${a.ppOdds.toFixed(2)}** · Pinnacle ${a.pinFair.toFixed(2)} · BB ${a.bbFair.toFixed(2)}`,
-  `bet365 needs to be **${a.maxB365.toFixed(2)} or shorter**. Reply to this message with the bet365 bet builder screenshot.`,
+  "Reply to this message with the bet365 bet builder screenshot, and type **each selection's own odds** in the same message, e.g. 2.10 1.53 1.38.",
   `<${a.url}>`,
 ].join('\n');
 
@@ -191,7 +191,7 @@ client.on('messageCreate', async (msg) => {
   if (!alertId) { await msg.reply('❓ Reply to the bet alert with the screenshot, so I know which bet it is.').catch(() => {}); return; }
   try {
     const r = await fetch(`${BASE}/wop/screenshot`, { method: 'POST', headers: HDRS,
-      body: JSON.stringify({ alert_message_id: alertId, image_url: images[0].url, posted_by: msg.author.username }) });
+      body: JSON.stringify({ alert_message_id: alertId, image_url: images[0].url, posted_by: msg.author.username, text: msg.content }) });
     const d = await r.json();
     console.log(`[discord-wop] ${msg.author.tag}: ${d.status} (${d.note})`);
     await msg.react(WOP_EMOJI[d.status] || '❓').catch(() => {});

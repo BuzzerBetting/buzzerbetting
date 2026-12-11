@@ -2,14 +2,18 @@
 //
 //   1. oc-scraper/scripts/wop_scan.py posts every combo with its Pinnacle and BookieBashing fairs to /wop/ingest.
 //   2. 5%+ EV against BOTH -> /wop/pending, which the Discord corners bot posts to the staff channel.
-//   3. Staff reply with the bet365 bet builder screenshot -> /wop/screenshot reads it, checks the legs match.
-//   4. bet365 must be 10%+ shorter than the LOWER of the two fairs -> the bet shows in Normal +EV (liveBets).
+//   3. Staff reply with the bet365 bet builder screenshot, typing each selection's own odds in the message.
+//      bet365 factor = builder price / (those odds multiplied).
+//   4. (user, 2026-12-11) 5%+ against BOTH Pinnacle's multiplied fair x that factor AND BB's own fair (which already
+//      carries BB's factor) -> the bet shows in Normal +EV (liveBets).
 // Mounted on the ledger router (x-ledger-key). Every bet365 price staff send is kept (wop_checks).
 const db = require('./ledger-db');
-const darts = require('./darts-combos').create(db);   // darts combo boosts share the channel and reply flow
+const dartsCombos = require('./darts-combos');
+const darts = dartsCombos.create(db);   // darts combo boosts share the channel and reply flow
+const { typedOdds } = dartsCombos;
 
 const MIN_EV = 1.05;            // PP odds >= 1.05 x each fair
-const B365_MAX_OF_FAIR = 0.90;  // bet365 <= 90% of the lower fair
+const FACTOR_RANGE = [0.5, 1.6]; // outside this a typed price is wrong or missing
 const LISTED_MAX_MS = 25 * 60 * 1000; // a combo not seen by the scan for this long is gone from Paddy Power
 
 db.exec(`
@@ -28,10 +32,10 @@ CREATE TABLE IF NOT EXISTS wop_checks (
 );`);
 
 try { db.exec('ALTER TABLE wop_bets ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
+try { db.exec('ALTER TABLE wop_bets ADD COLUMN b365_factor REAL'); } catch (_) {}
 
 const BACK_ON_EV = 1.06;        // a dropped bet needs a bit more than 5% again, so it doesn't flip every scan
 const money = x => Number(x).toFixed(2);
-const maxB365 = r => Math.floor(Math.min(r.pin_fair, r.bb_fair) * B365_MAX_OF_FAIR * 100) / 100;
 
 function failReason(pp, pin, bb, bbError) {
   if (!pin) return 'Pinnacle has no line for a leg';
@@ -68,15 +72,15 @@ function toAlert(qualifying, alreadyPosted) {
 function moved(r) {
   if (r.verdict === 'failed' && !r.dropped) return null;                 // already turned down on the bet365 price
   if (!stillLive(r) || !r.pin_fair || !r.bb_fair) return null;           // started, unlisted or unpriced: say nothing
-  const prices = `Paddy Power ${money(r.pp_odds)}, Pinnacle ${money(r.pin_fair)}, BB ${money(r.bb_fair)}`;
-  const bet365Ok = r.verdict !== 'passed' || r.b365_odds <= maxB365(r);
+  const factor = r.verdict === 'passed' ? r.b365_factor : 1;           // unchecked: the screen's own test
+  if (!factor) return null;
+  const prices = `Paddy Power ${money(r.pp_odds)}, Pinnacle ${money(r.pin_fair * factor)}, BB ${money(r.bb_fair)}`;
+  const why = failReason(r.pp_odds, r.pin_fair * factor, r.bb_fair);
   if (!r.dropped) {
-    if (r.qualifies && bet365Ok) return null;
-    const why = failReason(r.pp_odds, r.pin_fair, r.bb_fair) || `bet365 ${money(r.b365_odds)} is no longer 10% under the lower fair`;
+    if (!why) return null;
     return { dropped: 1, text: `⛔ **No longer value, don't take it** · ${r.selection}\n${prices}: ${why}.` };
   }
-  const worst = Math.max(r.pin_fair, r.bb_fair);
-  if (r.verdict === 'failed' || !r.qualifies || !bet365Ok || r.pp_odds < worst * BACK_ON_EV) return null;
+  if (r.verdict === 'failed' || why || r.pp_odds < Math.max(r.pin_fair * factor, r.bb_fair) * BACK_ON_EV) return null;
   return { dropped: 0, text: `🔁 **Value again** · ${r.selection}\n${prices}.` };
 }
 
@@ -115,8 +119,10 @@ function parseOdds(p) {
   return m && +m[2] ? +(m[1] / m[2] + 1).toFixed(3) : null;
 }
 
-// Pure decision, so it can be tested without a screenshot: { verdict: 'passed'|'failed'|'unreadable', note, odds }
-function judge(row, parsed) {
+const ASK_ODDS = "Send the screenshot again with each selection's own odds typed in the same message, e.g. 2.10 1.53 1.38.";
+
+// Pure decision, so it can be tested without a screenshot: { verdict: 'passed'|'failed'|'unreadable', note, odds, factor }
+function judge(row, parsed, text) {
   const want = legKeys(JSON.parse(row.legs), false), got = legKeys(parsed.legs, true);
   const missing = want.filter(k => !got.includes(k)), extra = got.filter(k => !want.includes(k));
   if (missing.length || extra.length || want.length !== got.length) {
@@ -127,11 +133,21 @@ function judge(row, parsed) {
   if (!odds) return { verdict: 'unreadable', odds: null, note: "I can't see the bet builder price. Send a new screenshot." };
   if (Date.parse(row.kickoff) <= Date.now()) return { verdict: 'failed', odds, note: 'The match has kicked off.' };
   if (Date.now() - row.listed_at >= LISTED_MAX_MS) return { verdict: 'failed', odds, note: 'Paddy Power is no longer showing this bet.' };
-  const why = failReason(row.pp_odds, row.pin_fair, row.bb_fair);
-  if (why) return { verdict: 'failed', odds, note: `Paddy Power is now ${money(row.pp_odds)}: ${why}.` };
-  const limit = maxB365(row);
-  if (odds > limit) return { verdict: 'failed', odds, note: `bet365 ${money(odds)} is too big: it needed to be ${money(limit)} or shorter.` };
-  return { verdict: 'passed', odds, note: `bet365 ${money(odds)} (needed ${money(limit)} or shorter). Added to Normal +EV at Paddy Power ${money(row.pp_odds)}.` };
+  const singles = typedOdds(text), n = (parsed.legs || []).length;
+  if (singles.length !== n) {
+    return { verdict: 'unreadable', odds, note: `${singles.length ? `I got ${singles.length} odds for ${n} selections.` : "I need each selection's odds."} ${ASK_ODDS}` };
+  }
+  const product = singles.reduce((a, b) => a * b, 1), factor = odds / product;
+  const shown = singles.map(money).join(' x ');
+  if (factor < FACTOR_RANGE[0] || factor > FACTOR_RANGE[1]) {
+    return { verdict: 'unreadable', odds, note: `Builder ${money(odds)} doesn't fit ${shown} = ${money(product)}. Check the odds and send it again.` };
+  }
+  const pin = row.pin_fair * factor;
+  const sums = `bet365 ${shown} = ${money(product)}, builder ${money(odds)}, factor ${factor.toFixed(2)}. Fair: Pinnacle ${money(pin)}, BB ${money(row.bb_fair)}`;
+  const why = failReason(row.pp_odds, pin, row.bb_fair);
+  if (why) return { verdict: 'failed', odds, factor, note: `${sums}. Paddy Power ${money(row.pp_odds)} is ${why}.` };
+  const ev = (row.pp_odds / Math.max(pin, row.bb_fair) - 1) * 100;
+  return { verdict: 'passed', odds, factor, note: `${sums}. +${ev.toFixed(1)}% at Paddy Power ${money(row.pp_odds)}, added to Normal +EV.` };
 }
 
 async function readScreenshot(client, model, imageUrl, row) {
@@ -183,7 +199,7 @@ function mountWopRoutes(router, { getAnthropic, model }) {
     res.json({ ok: true, changes, alerts: [...darts.pending(), ...rows.map(r => ({
       key: r.key, home: r.home, away: r.away, kickoff: r.kickoff, url: r.url, selection: r.selection,
       legs: JSON.parse(r.legs).map(l => legText(l, r.home, r.away)),
-      ppOdds: r.pp_odds, pinFair: r.pin_fair, bbFair: r.bb_fair, maxB365: maxB365(r),
+      ppOdds: r.pp_odds, pinFair: r.pin_fair, bbFair: r.bb_fair,
     }))] });
   });
 
@@ -203,7 +219,7 @@ function mountWopRoutes(router, { getAnthropic, model }) {
   });
 
   router.post('/wop/screenshot', async (req, res) => {
-    const { alert_message_id, image_url, posted_by } = req.body || {};
+    const { alert_message_id, image_url, posted_by, text } = req.body || {};
     if (!alert_message_id || !image_url) return res.status(400).json({ ok: false, error: 'alert_message_id and image_url required' });
     try {
       const row = db.prepare(`SELECT * FROM wop_bets WHERE alert_msg_id = ?`).get(alert_message_id);
@@ -211,21 +227,22 @@ function mountWopRoutes(router, { getAnthropic, model }) {
       if (dartsRow) {
         const ai = getAnthropic();
         if (!ai) return res.json({ ok: true, status: 'unreadable', note: 'Screenshot reading is not set up on the server.' });
-        const out = await darts.screenshot(dartsRow, { client: ai, model, imageUrl: image_url, postedBy: posted_by });
+        const out = await darts.screenshot(dartsRow, { client: ai, model, imageUrl: image_url, postedBy: posted_by, text });
         return res.json({ ok: true, status: out.verdict, note: out.note });
       }
       if (!row) return res.json({ ok: true, status: 'unknown', note: "That isn't one of my bet alerts. Reply to the alert for this bet." });
       const client = getAnthropic();
       if (!client) return res.json({ ok: true, status: 'unreadable', note: 'Screenshot reading is not set up on the server.' });
+      if (!typedOdds(text).length) return res.json({ ok: true, status: 'unreadable', note: `I need each selection's odds. ${ASK_ODDS}` });
       const parsed = await readScreenshot(client, model, image_url, row);
       // Re-read: the scan may have moved the prices while the screenshot was being read.
       const fresh = db.prepare(`SELECT * FROM wop_bets WHERE key = ?`).get(row.key);
-      const out = judge(fresh, parsed);
+      const out = judge(fresh, parsed, text);
       db.prepare(`INSERT INTO wop_checks (key, image_url, posted_by, parsed, b365_odds, pp_odds, pin_fair, bb_fair, verdict, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(row.key, image_url, posted_by || null, JSON.stringify(parsed), out.odds, fresh.pp_odds, fresh.pin_fair, fresh.bb_fair, out.verdict, out.note);
+        .run(row.key, image_url, posted_by || null, JSON.stringify({ ...parsed, typed: typedOdds(text) }), out.odds, fresh.pp_odds, fresh.pin_fair, fresh.bb_fair, out.verdict, out.note);
       if (out.verdict !== 'unreadable') {
-        db.prepare(`UPDATE wop_bets SET b365_odds = ?, verdict = ?, verdict_note = ?, verdict_at = datetime('now') WHERE key = ?`)
-          .run(out.odds, out.verdict, out.note, row.key);
+        db.prepare(`UPDATE wop_bets SET b365_odds = ?, b365_factor = ?, verdict = ?, verdict_note = ?, verdict_at = datetime('now'), dropped = 0 WHERE key = ?`)
+          .run(out.odds, out.factor || null, out.verdict, out.note, row.key);
       }
       res.json({ ok: true, status: out.verdict, note: out.note });
     } catch (e) {
@@ -235,21 +252,21 @@ function mountWopRoutes(router, { getAnthropic, model }) {
   });
 }
 
-// Normal +EV rows: passed the bet365 check and still passing every test now.
+// Normal +EV rows: passed the bet365 check and still 5%+ against both fairs now.
 function liveBets() {
-  return [...darts.liveBets(), ...db.prepare(`SELECT * FROM wop_bets WHERE verdict = 'passed' AND qualifies = 1`).all()
-    .filter(r => stillLive(r) && r.b365_odds <= maxB365(r))
+  return [...darts.liveBets(), ...db.prepare(`SELECT * FROM wop_bets WHERE verdict = 'passed' AND b365_factor IS NOT NULL`).all()
+    .filter(r => stillLive(r) && !failReason(r.pp_odds, r.pin_fair * r.b365_factor, r.bb_fair))
     .map(r => {
       const ko = new Date(r.kickoff);
-      const fair = Math.max(r.pin_fair, r.bb_fair); // the longer fair: the more cautious EV
+      const pin = r.pin_fair * r.b365_factor, fair = +Math.max(pin, r.bb_fair).toFixed(4); // the longer fair: the more cautious EV
       return {
         t: ko.toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' }),
         d: ko.toLocaleDateString('en-CA', { timeZone: 'Europe/London' }),
         match: `${r.home} v ${r.away}`, mkt: 'Bet Builder', sel: r.selection, bk: 'PP', odds: r.pp_odds, fair,
         ev: +((r.pp_odds / fair - 1) * 100).toFixed(2), conf: 'green', source: 'wop', url: r.url,
-        pinFair: r.pin_fair, bbFair: r.bb_fair, b365Odds: r.b365_odds,
+        pinFair: +pin.toFixed(4), bbFair: r.bb_fair, b365Odds: r.b365_odds,
       };
     })];
 }
 
-module.exports = { mountWopRoutes, liveBets, judge, failReason, toAlert, moved };
+module.exports = { mountWopRoutes, liveBets, judge, failReason, toAlert, moved, typedOdds };
