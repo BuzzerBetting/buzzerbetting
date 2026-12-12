@@ -2518,7 +2518,9 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <label style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-size:12.5px;color:var(--text2)">
         <input type="checkbox" id="nev-stats-toggle" onchange="setNevStatsToggle(this.checked)"> Bet results
       </label>
+      <button id="nev-overlap-btn" onclick="nevToggleOverlapKelly()" title="Finds bets that share legs (same player / horse / market) and replaces their stand-alone Kelly stakes with joint-Kelly stakes that account for the overlap" style="display:flex;align-items:center;gap:6px;background:var(--surface);color:var(--text2);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 12px;font-size:12.5px;cursor:pointer;font-family:inherit"><i class="ti ti-arrows-join-2"></i> Revise Kelly for overlaps</button>
     </div>
+    <div id="nev-overlap-note" style="display:none;margin:0 0 10px;padding:10px 12px;border:.5px solid var(--border);border-radius:var(--radius);background:var(--surface2);font-size:12.5px;line-height:1.5;color:var(--text2)"></div>
     <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--text3);margin-bottom:10px">
       <span style="display:inline-flex;align-items:center;gap:5px"><span style="width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block"></span>BFex fair — high confidence (£500+ matched, tight spread)</span>
       <span style="display:inline-flex;align-items:center;gap:5px"><span style="width:8px;height:8px;border-radius:50%;background:var(--amber);display:inline-block"></span>Usable but thinner BFEX data</span>
@@ -4390,6 +4392,10 @@ function kellyRowLabel(odds, fair) {
            title: `${(s.frac * k * 100).toFixed(2)}% of £${s.bank} (fraction ${s.frac})` };
 }
 function kellyRowBtn(key, odds, fair) {
+  const ov = NEV_OVERLAP_ON && NEV_OVERLAP.get(key);
+  if (ov) {
+    return `<button title="Joint Kelly for overlapping bets: £${ov.stake.toFixed(2)} (stand-alone Kelly would be £${ov.indep.toFixed(2)}). Shares legs with ${ov.groupN - 1} other bet${ov.groupN === 2 ? '' : 's'}${ov.approx ? '. Leg prices only partly identified, so this is approximate' : ''}." style="background:none;border:.5px solid var(--amber);border-radius:6px;padding:4px 8px;cursor:help;line-height:1;margin-left:4px;font-family:inherit;font-size:12px;color:var(--amber);font-weight:600">${ov.stake < 0.5 ? 'Skip' : '£' + ov.stake.toFixed(2)} ↓</button>`;
+  }
   const base = 'background:none;border:.5px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;line-height:1;margin-left:4px;font-family:inherit;font-size:12px';
   const attrs = `data-kelly="${encodeURIComponent(key)}" data-odds="${+odds || 0}" data-fair="${+fair || 0}" onclick="toggleRowKelly(this)"`;
   if (KELLY_ROW_SHOWN.has(key)) {
@@ -4405,6 +4411,141 @@ async function toggleRowKelly(btn) {
   if (!KELLY_SETTINGS && !kellyHeaderSettings()) { toggleKellyPanel(); return; } // no bankroll yet — open the calculator
   KELLY_ROW_SHOWN.add(key);
   btn.outerHTML = kellyRowBtn(key, odds, fair);
+}
+
+// ---- Revise Kelly for overlaps (2026-12-12, user) — Normal +EV ----
+// Bets that share a leg (same marketId + selectionId, e.g. Baysal to win in four darts accas) lose together,
+// so stand-alone Kelly over-stakes them. For each connected group of bets we recover every leg's win
+// probability from the bets' own fairs (fair = product of the legs, least squares on the logs), enumerate every
+// outcome of the markets involved (selections in one market are mutually exclusive) and maximise expected
+// log growth across the whole group. Stakes scale by the Kelly fraction like the normal per-row button.
+let NEV_OVERLAP_ON = false;
+try { NEV_OVERLAP_ON = localStorage.getItem('nevOverlapKelly') === '1'; } catch (e) {}
+let NEV_OVERLAP = new Map(); // row key -> { stake, indep, groupN, approx }
+let NEV_OVERLAP_INFO = null;
+function nevRowKellyKey(b) { return `oc-ev|${b.match}|${b.mkt}|${b.sel}|${b.bk}`; }
+function nevLegIds(b) {
+  if (!Array.isArray(b.legs) || !b.legs.length) return null;
+  const ids = b.legs.map(l => l && l.marketId != null && l.selectionId != null ? { m: String(l.marketId), id: `${l.marketId}|${l.selectionId}|${l.handicap || 0}|${l.side || ''}`, fair: l.side !== 'no' && l.legFair > 1 ? +l.legFair : null } : null);
+  if (!ids.every(Boolean)) return null;
+  const seen = new Set(); return ids.filter(x => !seen.has(x.id) && seen.add(x.id));
+}
+function nevSolveLegProbs(bets, legList) {
+  const n = legList.length, idx = new Map(legList.map((l, i) => [l.id, i]));
+  const M = Array.from({ length: n }, () => new Array(n).fill(0)), v = new Array(n).fill(0);
+  for (const b of bets) {
+    const cols = b.legs.map(l => idx.get(l.id)), y = Math.log(b.fair);
+    for (const i of cols) { v[i] += y; for (const j of cols) M[i][j] += 1; }
+  }
+  for (let i = 0; i < n; i++) M[i][i] += 1e-6;
+  // Gaussian elimination; a pivot that is almost only the ridge means that leg's price isn't pinned down.
+  let weak = false;
+  for (let i = 0; i < n; i++) {
+    let p = i; for (let r = i + 1; r < n; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r;
+    [M[i], M[p]] = [M[p], M[i]]; [v[i], v[p]] = [v[p], v[i]];
+    if (Math.abs(M[i][i]) < 1e-4) weak = true;
+    for (let r = 0; r < n; r++) { if (r === i) continue; const f = M[r][i] / M[i][i]; if (!f) continue; for (let c = i; c < n; c++) M[r][c] -= f * M[i][c]; v[r] -= f * v[i]; }
+  }
+  const x = v.map((t, i) => t / M[i][i]);
+  let approx = weak;
+  const prob = legList.map((l, i) => { let p = Math.exp(-x[i]); if (!(p > 0.001)) { p = 0.001; approx = true; } if (p > 0.999) { p = 0.999; approx = true; } return p; });
+  // Residual check: do the recovered legs reproduce the bets' fairs?
+  for (const b of bets) { const f = 1 / b.legs.reduce((t, l) => t * prob[idx.get(l.id)], 1); if (Math.abs(f / b.fair - 1) > 0.03) approx = true; }
+  return { prob, approx };
+}
+function nevJointKelly(bets) {
+  // bets: [{legs:[{m,id}], odds, fair}] -> { f: fractions of bank, approx } or null if too big
+  const legList = []; const seen = new Set();
+  bets.forEach(b => b.legs.forEach(l => { if (!seen.has(l.id)) { seen.add(l.id); legList.push(l); } }));
+  // Scanners now send each leg's own BFEX fair (legFair): use it directly. Otherwise recover the legs from the bets' fairs.
+  const direct = legList.every(l => l.fair > 1);
+  const { prob, approx: ap0 } = direct ? { prob: legList.map(l => 1 / l.fair), approx: false } : nevSolveLegProbs(bets, legList);
+  let approx = ap0;
+  const byMarket = new Map();
+  legList.forEach((l, i) => { if (!byMarket.has(l.m)) byMarket.set(l.m, []); byMarket.get(l.m).push({ id: l.id, p: prob[i] }); });
+  const markets = [...byMarket.values()].map(sels => {
+    const tot = sels.reduce((t, s) => t + s.p, 0);
+    if (tot > 0.999) { approx = true; sels = sels.map(s => ({ id: s.id, p: s.p / tot * 0.999 })); }
+    const rest = Math.max(0, 1 - sels.reduce((t, s) => t + s.p, 0));
+    return rest > 1e-9 ? sels.concat([{ id: null, p: rest }]) : sels;
+  });
+  let count = 1; for (const m of markets) { count *= m.length; if (count > 150000) return null; }
+  const outs = []; const pick = new Array(markets.length).fill(0);
+  for (let c = 0; c < count; c++) {
+    let t = c, P = 1; const won = new Set();
+    for (let k = 0; k < markets.length; k++) { const s = markets[k][t % markets[k].length]; t = Math.floor(t / markets[k].length); P *= s.p; if (s.id) won.add(s.id); }
+    if (P < 1e-12) continue;
+    outs.push({ P, R: bets.map(b => b.legs.every(l => won.has(l.id)) ? b.odds - 1 : -1) });
+  }
+  const nb = bets.length;
+  const obj = f => { let g = 0; for (const o of outs) { let w = 1; for (let i = 0; i < nb; i++) w += o.R[i] * f[i]; if (w <= 1e-9) return -Infinity; g += o.P * Math.log(w); } return g; };
+  const grad = f => { const g = new Array(nb).fill(0); for (const o of outs) { let w = 1; for (let i = 0; i < nb; i++) w += o.R[i] * f[i]; const q = o.P / w; for (let i = 0; i < nb; i++) g[i] += q * o.R[i]; } return g; };
+  const proj = f => { f = f.map(v => Math.max(0, v)); const s = f.reduce((a, b) => a + b, 0); return s > 0.999 ? f.map(v => v / s * 0.999) : f; };
+  let f = bets.map(b => Math.max(0, (b.odds / b.fair - 1) / (b.odds - 1)) / nb), cur = obj(f), step = 0.5;
+  for (let it = 0; it < 3000; it++) {
+    const g = grad(f); let moved = false;
+    for (let tries = 0; tries < 30; tries++) {
+      const nf = proj(f.map((v, i) => v + step * g[i])), no = obj(nf);
+      if (no > cur + 1e-13) { f = nf; cur = no; step *= 1.5; moved = true; break; }
+      step /= 2;
+    }
+    if (!moved) break;
+  }
+  return { f, approx };
+}
+function nevComputeOverlap(rows) {
+  NEV_OVERLAP = new Map(); NEV_OVERLAP_INFO = { groups: [], skipped: 0 };
+  const s = kellyHeaderSettings() || KELLY_SETTINGS;
+  if (!s) { NEV_OVERLAP_INFO.noBank = true; return; }
+  const seenKey = new Set(), cand = [];
+  for (const b of rows) {
+    const legs = nevLegIds(b); if (!legs) continue;
+    if (!(b.odds > 1) || !(b.fair > 1) || b.odds <= b.fair) continue;
+    const key = nevRowKellyKey(b); if (seenKey.has(key)) continue; seenKey.add(key);
+    cand.push({ key, b, legs, odds: b.odds, fair: b.fair });
+    // (legs of a bet carry their own legFair when the scanner sent it)
+  }
+  // Connected groups: bets that touch the same market (same selection = shared leg, different selection = exclusive).
+  const parent = cand.map((_, i) => i); const find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  const owner = new Map();
+  cand.forEach((c, i) => c.legs.forEach(l => { if (owner.has(l.m)) parent[find(i)] = find(owner.get(l.m)); else owner.set(l.m, i); }));
+  const groups = new Map(); cand.forEach((c, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(c); });
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const res = nevJointKelly(g);
+    if (!res) { NEV_OVERLAP_INFO.skipped += g.length; continue; }
+    let indepTot = 0, jointTot = 0;
+    g.forEach((c, i) => {
+      const k = (c.odds / c.fair - 1) / (c.odds - 1);
+      const indep = s.bank * s.frac * k, stake = s.bank * s.frac * res.f[i];
+      indepTot += indep; jointTot += stake;
+      NEV_OVERLAP.set(c.key, { stake, indep, groupN: g.length, approx: res.approx });
+    });
+    NEV_OVERLAP_INFO.groups.push({ n: g.length, indep: indepTot, joint: jointTot, approx: res.approx, label: g[0].b.match });
+  }
+}
+function nevRenderOverlapNote() {
+  const el = document.getElementById('nev-overlap-note'), btn = document.getElementById('nev-overlap-btn');
+  if (btn) { btn.style.color = NEV_OVERLAP_ON ? 'var(--amber)' : 'var(--text2)'; btn.style.borderColor = NEV_OVERLAP_ON ? 'var(--amber)' : 'var(--border)'; }
+  if (!el) return;
+  if (!NEV_OVERLAP_ON) { el.style.display = 'none'; return; }
+  const i = NEV_OVERLAP_INFO || { groups: [], skipped: 0 };
+  el.style.display = 'block';
+  if (i.noBank) { el.textContent = 'Set your bankroll in the Kelly calculator (top right) first.'; return; }
+  if (!i.groups.length) { el.textContent = 'No overlapping bets found: every bet with known legs is on its own, so the stand-alone Kelly stakes stand.' + (i.skipped ? ` (${i.skipped} bets skipped: group too large to solve.)` : ''); return; }
+  const gbp = x => '£' + Math.round(x).toLocaleString('en-GB');
+  el.innerHTML = '<b>Joint Kelly on ' + i.groups.reduce((t, g) => t + g.n, 0) + ' overlapping bets in ' + i.groups.length + ' group' + (i.groups.length === 1 ? '' : 's') + '.</b> Amber stakes in the Kelly column replace the stand-alone ones; bets with no shared legs are unchanged. '
+    + i.groups.map(g => '<div style="margin-top:3px">' + escapeHtml(g.label) + ': ' + g.n + ' bets, ' + gbp(g.indep) + ' stand-alone → <b>' + gbp(g.joint) + '</b> joint' + (g.approx ? ' <span style="color:var(--amber)" title="Some leg prices could not be pinned down from the fairs, or the fits are loose">(approximate)</span>' : '') + '</div>').join('')
+    + '<div style="margin-top:4px;font-size:11.5px;color:var(--text3)">Leg win probabilities come from each leg\'s own BFEX fair when the scanner sends it, otherwise they are recovered from the bets\' fairs (fair = product of its legs). Only bets with known legs (darts / horse accas and singles) are checked; correlation inside one match (e.g. Win &amp; BTTS) is not.' + (i.skipped ? ` ${i.skipped} bets skipped: group too large.` : '') + '</div>';
+}
+async function nevToggleOverlapKelly() {
+  if (!NEV_OVERLAP_ON) {
+    await loadKellySettings();
+    if (!KELLY_SETTINGS && !kellyHeaderSettings()) { toggleKellyPanel(); return; }
+  }
+  NEV_OVERLAP_ON = !NEV_OVERLAP_ON;
+  try { localStorage.setItem('nevOverlapKelly', NEV_OVERLAP_ON ? '1' : '0'); } catch (e) {}
+  renderOddscheckerEV();
 }
 
 async function initTodo() {
@@ -10849,6 +10990,8 @@ function renderOddscheckerEV(){
   const shown=ocEvBets.map((b,i)=>({b,i})).filter(({b})=>(!b.source||b.source==='bfex'||b.source==='wh'||b.source==='b365'||b.source==='wop')&&!gvKickoffPassed(b.d,b.t)&&!nevHideAtPassed(b)&&((typeof baBookEnabled!=='function')||baBookEnabled(b.bk)));
   const ocSortMode=getBaSort('oc-ev');
   shown.sort((x,y)=>ocSortMode==='time'?(baTimeSortKey(x.b)-baTimeSortKey(y.b)):(y.b.ev-x.b.ev));
+  if(NEV_OVERLAP_ON){ if(!KELLY_SETTINGS&&!kellyHeaderSettings())loadKellySettings().then(()=>renderOddscheckerEV()); try{nevComputeOverlap(shown.map(({b})=>b));}catch(e){console.error('overlap kelly',e);NEV_OVERLAP=new Map();NEV_OVERLAP_INFO={groups:[],skipped:0};} } else { NEV_OVERLAP=new Map(); }
+  nevRenderOverlapNote();
   const countEl=document.getElementById('oc-ev-smeta-count');
   if(countEl)countEl.textContent=`${shown.length} value bet${shown.length===1?'':'s'} found`;
   if(typeof baOnEdgeRendered==='function')baOnEdgeRendered('oc-ev',shown.map(({b})=>({match:b.match,market:b.mkt,selection:b.sel,bk:ocBookieName(b.bk),odds:b.odds,ev:b.ev})));
