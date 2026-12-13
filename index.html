@@ -6929,12 +6929,41 @@ async function initWithdrawalsPending() {
   loadWithdrawalsList('confirmed', 'withdrawals-processed-list', renderProcessedWithdrawalRow);
 }
 
+// Pending withdrawals with a bank filter (2026-12-13). The dropdown sits above the list and keeps its
+// choice when the list reloads after Confirm / Reverse / Confiscated.
+function renderPendingByBank(el, rows, rowHtml) {
+  let sel = document.getElementById(el.id + '-bank');
+  if (!sel) {
+    sel = document.createElement('select');
+    sel.id = el.id + '-bank';
+    sel.style.cssText = 'margin-bottom:8px;max-width:100%';
+    el.parentNode.insertBefore(sel, el);
+  }
+  const money = n => '£' + n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const bankOf = r => r.profile || 'No bank';
+  const total = list => list.reduce((a, r) => a + r.amount, 0);
+  const picked = sel.value;
+  const banks = [...new Set(rows.map(bankOf).concat(picked ? [picked] : []))].sort((a, b) => a.localeCompare(b));
+  const option = (value, label, list) => `<option value="${escapeHtml(value)}">${escapeHtml(label)} (${list.length}, ${money(total(list))})</option>`;
+  sel.innerHTML = option('', 'All banks', rows) + banks.map(b => option(b, b, rows.filter(r => bankOf(r) === b))).join('');
+  sel.value = picked;
+  sel.style.display = rows.length || picked ? '' : 'none';
+  const draw = () => {
+    const shown = sel.value ? rows.filter(r => bankOf(r) === sel.value) : rows;
+    el.innerHTML = shown.length ? shown.map(rowHtml).join('')
+      : `<div style="color:var(--text3);font-size:13px">No pending withdrawals${sel.value ? ' for ' + escapeHtml(sel.value) : ''}.</div>`;
+  };
+  sel.onchange = draw;
+  draw();
+}
+
 async function loadWithdrawalsList(status, elId, rowRenderer) {
   const el = document.getElementById(elId);
   if (!el.children.length) el.innerHTML = 'Loading…'; // keep the list up while reloading, so the page does not jump to the top
   try {
     const d = await ledgerApi('withdrawals?status='+status);
     const rows = (d.ok && d.withdrawals) ? d.withdrawals : [];
+    if (status === 'pending') { renderPendingByBank(el, rows, rowRenderer); return; }
     if (!rows.length) { el.innerHTML = `<div style="color:var(--text3);font-size:13px">No ${status} withdrawals.</div>`; return; }
     el.innerHTML = rows.map(rowRenderer).join('');
   } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load withdrawals.</div>'; }
@@ -7663,8 +7692,7 @@ async function loadDashboardPendingWithdrawals() {
   try {
     const d = await ledgerApi('withdrawals?status=pending');
     const rows = (d.ok && d.withdrawals) ? d.withdrawals : [];
-    if (!rows.length) { el.innerHTML = '<div style="color:var(--text3);font-size:13px">No pending withdrawals.</div>'; return; }
-    el.innerHTML = rows.map(r => `<div style="padding:9px 0;border-bottom:0.5px solid var(--border);font-size:13px">
+    renderPendingByBank(el, rows, r => `<div style="padding:9px 0;border-bottom:0.5px solid var(--border);font-size:13px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
         <div>
           <div style="color:var(--text3);font-size:11px">${formatLedgerDate(r.date)}</div>
@@ -7677,7 +7705,7 @@ async function loadDashboardPendingWithdrawals() {
           <button class="add-btn" onclick="dashboardConfiscateWithdrawal(${r.id})" style="color:var(--red);border-color:var(--red)"><i class="ti ti-ban"></i> Confiscated</button>
         </div>
       </div>
-    </div>`).join('');
+    </div>`);
   } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load pending withdrawals.</div>'; }
 }
 
@@ -8578,8 +8606,7 @@ async function loadMoneyPendingWithdrawals() {
   try {
     const d = await ledgerApi('withdrawals?status=pending');
     const rows = (d.ok && d.withdrawals) ? d.withdrawals : [];
-    if (!rows.length) { el.innerHTML = '<div style="color:var(--text3);font-size:13px">No pending withdrawals.</div>'; return; }
-    el.innerHTML = rows.map(r => `<div style="padding:9px 0;border-bottom:0.5px solid var(--border);font-size:13px">
+    renderPendingByBank(el, rows, r => `<div style="padding:9px 0;border-bottom:0.5px solid var(--border);font-size:13px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
         <div>
           <div style="color:var(--text3);font-size:11px">${formatLedgerDate(r.date)}</div>
@@ -8592,7 +8619,7 @@ async function loadMoneyPendingWithdrawals() {
           <button class="add-btn" onclick="moneyConfiscateWithdrawal(${r.id})" style="color:var(--red);border-color:var(--red)"><i class="ti ti-ban"></i> Confiscated</button>
         </div>
       </div>
-    </div>`).join('');
+    </div>`);
   } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load pending withdrawals.</div>'; }
 }
 
