@@ -1280,6 +1280,22 @@ router.patch('/withdrawals/:id/confirm', requireAdmin, (req, res) => {
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
 
+// POST /api/ledger/withdrawals/:id/unconfirm — undoes a Confirm (2026-12-13): back to pending, and
+// the bank credit comes off again. The account side is untouched, as it was by Confirm.
+router.post('/withdrawals/:id/unconfirm', requireAdmin, (req, res) => {
+  const doUnconfirm = db.transaction((id) => {
+    const w = db.prepare(`SELECT wd.*, a.profile FROM withdrawals wd JOIN accounts a ON a.id = wd.account_id WHERE wd.id = ?`).get(id);
+    if (!w) throw new Error('Withdrawal not found');
+    if (w.status !== 'confirmed') throw new Error('That withdrawal is not confirmed');
+    if (w.profile) db.prepare(`UPDATE banks SET starting_balance = starting_balance - ? WHERE name = ?`).run(w.amount, w.profile);
+    db.prepare(`UPDATE withdrawals SET status = 'pending', confirmed_at = NULL WHERE id = ?`).run(id);
+  });
+  try {
+    doUnconfirm(req.params.id);
+    res.json({ ok: true });
+  } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
 // DELETE /api/ledger/withdrawals/:id — removes the record.
 router.delete('/withdrawals/:id', async (req, res) => {
   try {
@@ -1409,7 +1425,9 @@ router.get('/withdrawals', (req, res) => {
     if (status) { clauses.push(`w.status = ?`); params.push(status); }
     if (account_id) { clauses.push(`w.account_id = ?`); params.push(account_id); }
     if (clauses.length) query += ` WHERE ` + clauses.join(' AND ');
-    query += ` ORDER BY w.created_at DESC LIMIT 500`;
+    // ?recent=N: the N most recently confirmed, newest first (the pending list's undo panel)
+    const recent = Math.min(parseInt(req.query.recent, 10) || 0, 100);
+    query += recent ? ` ORDER BY w.confirmed_at DESC, w.id DESC LIMIT ${recent}` : ` ORDER BY w.created_at DESC LIMIT 500`;
     const rows = db.prepare(query).all(...params);
     res.json({ ok: true, withdrawals: rows });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }

@@ -6969,6 +6969,7 @@ async function pwNoteSave(id) {
 // choice when the list reloads after Confirm / Reverse / Confiscated.
 function renderPendingByBank(el, rows, rowHtml) {
   rows.forEach(r => { PW_ROWS[r.id] = r; });
+  const recent = pwRecentPanel(el);
   let sel = document.getElementById(el.id + '-bank');
   if (!sel) {
     sel = document.createElement('select');
@@ -6992,6 +6993,56 @@ function renderPendingByBank(el, rows, rowHtml) {
   };
   sel.onchange = draw;
   draw();
+  if (recent.style.display !== 'none') pwRecentLoad(el.id); // keep it current after a Confirm
+}
+
+// "Last 20 confirmed" button above a pending list, with Undo (2026-12-13).
+function pwRecentPanel(el) {
+  let panel = document.getElementById(el.id + '-recent');
+  if (panel) return panel;
+  const btn = document.createElement('button');
+  btn.className = 'add-btn';
+  btn.style.cssText = 'margin:0 0 8px 6px';
+  btn.innerHTML = '<i class="ti ti-history"></i> Last 20 confirmed';
+  panel = document.createElement('div');
+  panel.id = el.id + '-recent';
+  panel.style.cssText = 'display:none;margin-bottom:12px;padding:4px 10px;border:0.5px solid var(--border);border-radius:8px';
+  btn.onclick = () => {
+    const open = panel.style.display === 'none';
+    panel.style.display = open ? '' : 'none';
+    if (open) pwRecentLoad(el.id);
+  };
+  el.parentNode.insertBefore(btn, el);
+  el.parentNode.insertBefore(panel, el);
+  return panel;
+}
+async function pwRecentLoad(elId) {
+  const panel = document.getElementById(elId + '-recent');
+  if (!panel.children.length) panel.innerHTML = 'Loading…';
+  try {
+    const d = await ledgerApi('withdrawals?status=confirmed&recent=20');
+    const rows = (d.ok && d.withdrawals) ? d.withdrawals : [];
+    const when = s => s ? new Date(s.replace(' ', 'T') + 'Z').toLocaleString('en-GB', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }) : '';
+    panel.innerHTML = rows.length ? rows.map(r => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:0.5px solid var(--border);font-size:13px">
+      <div>
+        <div style="color:var(--text3);font-size:11px">Confirmed ${when(r.confirmed_at)}</div>
+        ${r.account_code || '—'} — ${r.bookie} <span style="color:var(--text3)">(${r.profile})</span>
+        <span style="font-weight:600;margin-left:6px">£${r.amount.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})}</span>
+        ${pwNoteText(r)}
+      </div>
+      ${CURRENT_USER_ROLE !== 'staff' ? `<button class="add-btn" onclick="pwUndoConfirm(${r.id}, '${elId}', this)"><i class="ti ti-arrow-back-up"></i> Undo</button>` : ''}
+    </div>`).join('') : '<div style="color:var(--text3);font-size:13px">Nothing confirmed yet.</div>';
+  } catch (e) { panel.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load confirmed withdrawals.</div>'; }
+}
+async function pwUndoConfirm(id, elId, btn) {
+  btn.disabled = true;
+  try {
+    const d = await ledgerApi(`withdrawals/${id}/unconfirm`, { method:'POST' });
+    if (!d.ok) { alert('Failed to undo: ' + (d.error||'unknown error')); btn.disabled = false; return; }
+  } catch (e) { alert('Network error undoing the confirm.'); btn.disabled = false; return; }
+  if (elId === 'withdrawals-pending-list') initWithdrawalsPending();
+  else if (elId === 'dashboard-pending-withdrawals') loadDashboardPendingWithdrawals();
+  else { loadMoneyPendingWithdrawals(); loadMoneyHistory(); }
 }
 
 async function loadWithdrawalsList(status, elId, rowRenderer) {
