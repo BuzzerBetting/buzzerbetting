@@ -6931,7 +6931,7 @@ async function initWithdrawalsPending() {
 
 async function loadWithdrawalsList(status, elId, rowRenderer) {
   const el = document.getElementById(elId);
-  el.innerHTML = 'Loading…';
+  if (!el.children.length) el.innerHTML = 'Loading…'; // keep the list up while reloading, so the page does not jump to the top
   try {
     const d = await ledgerApi('withdrawals?status='+status);
     const rows = (d.ok && d.withdrawals) ? d.withdrawals : [];
@@ -7659,7 +7659,7 @@ async function loadDashboardOpenBets() {
 
 async function loadDashboardPendingWithdrawals() {
   const el = document.getElementById('dashboard-pending-withdrawals');
-  el.innerHTML = 'Loading…';
+  if (!el.children.length) el.innerHTML = 'Loading…'; // keep the list up while reloading, so the page does not jump to the top
   try {
     const d = await ledgerApi('withdrawals?status=pending');
     const rows = (d.ok && d.withdrawals) ? d.withdrawals : [];
@@ -8574,7 +8574,7 @@ async function submitMoneyPageTransaction() {
 
 async function loadMoneyPendingWithdrawals() {
   const el = document.getElementById('money-pending-withdrawals');
-  el.innerHTML = 'Loading…';
+  if (!el.children.length) el.innerHTML = 'Loading…'; // keep the list up while reloading, so the page does not jump to the top
   try {
     const d = await ledgerApi('withdrawals?status=pending');
     const rows = (d.ok && d.withdrawals) ? d.withdrawals : [];
@@ -8599,7 +8599,7 @@ async function loadMoneyPendingWithdrawals() {
 async function loadMoneyHistory() {
   const el = document.getElementById('money-history');
   const filter = document.getElementById('money-filter').value;
-  el.innerHTML = 'Loading…';
+  if (!el.children.length) el.innerHTML = 'Loading…'; // keep the list up while reloading, so the page does not jump to the top
   try {
     const [depRes, wdRes, transferRes, extRes] = await Promise.all([
       filter && filter !== 'deposit' ? Promise.resolve({ok:true,deposits:[]}) : ledgerApi('deposits'),
