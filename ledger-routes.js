@@ -1254,6 +1254,16 @@ router.post('/accounts/:id/withdraw', (req, res) => {
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 
+// POST /api/ledger/withdrawals/:id/notes { note } — an empty note clears it.
+router.post('/withdrawals/:id/notes', (req, res) => {
+  const note = String((req.body || {}).note || '').trim().slice(0, 2000);
+  try {
+    const r = db.prepare(`UPDATE withdrawals SET notes = ? WHERE id = ?`).run(note || null, req.params.id);
+    if (!r.changes) return res.status(404).json({ ok: false, error: 'Withdrawal not found' });
+    res.json({ ok: true, note });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+
 // PATCH /api/ledger/withdrawals/:id/confirm — marks a withdrawal as verified in the bank.
 // The account side already happened at request time — this only credits the bank.
 router.patch('/withdrawals/:id/confirm', requireAdmin, (req, res) => {
@@ -1318,8 +1328,9 @@ router.post('/withdrawals/:id/confiscate', async (req, res) => {
     if (w.status === 'confirmed' && w.bank) {
       db.prepare(`UPDATE banks SET starting_balance = starting_balance - ? WHERE name = ?`).run(w.amount, w.bank);
     }
-    db.prepare(`INSERT INTO locked_funds (account_code, bookie, bank, amount, source, linked_account_id) VALUES (?, ?, ?, ?, 'confiscated_withdrawal', ?)`)
+    const locked = db.prepare(`INSERT INTO locked_funds (account_code, bookie, bank, amount, source, linked_account_id) VALUES (?, ?, ?, ?, 'confiscated_withdrawal', ?)`)
       .run(w.account_code, w.acct_bookie, w.bank, w.amount, w.account_id);
+    if (w.notes) db.prepare(`INSERT INTO locked_fund_notes (locked_fund_id, note, author) VALUES (?, ?, ?)`).run(locked.lastInsertRowid, w.notes, req.username || null);
     db.prepare(`DELETE FROM withdrawals WHERE id = ?`).run(id);
     return w;
   });

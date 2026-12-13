@@ -6929,9 +6929,46 @@ async function initWithdrawalsPending() {
   loadWithdrawalsList('confirmed', 'withdrawals-processed-list', renderProcessedWithdrawalRow);
 }
 
+// Notes on a pending withdrawal (2026-12-13). PW_DRAFTS keeps a half-typed note through a list reload.
+const PW_ROWS = {}, PW_DRAFTS = {};
+const pwNoteButton = r => `<button class="add-btn" onclick="pwNoteEdit(${r.id})"><i class="ti ti-note"></i> Notes</button>`;
+const pwNoteText = r => r.notes ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text2);white-space:pre-wrap"><i class="ti ti-note"></i> ${escapeHtml(r.notes)}</div>` : '';
+function pwNoteInner(r) {
+  if (PW_DRAFTS[r.id] === undefined) return pwNoteText(r);
+  return `<div style="margin-top:6px">
+    <textarea rows="2" style="width:100%;box-sizing:border-box" oninput="PW_DRAFTS[${r.id}]=this.value">${escapeHtml(PW_DRAFTS[r.id])}</textarea>
+    <div style="display:flex;gap:6px;margin-top:4px">
+      <button class="add-btn" onclick="pwNoteSave(${r.id})">Save</button>
+      <button class="add-btn" onclick="pwNoteCancel(${r.id})">Cancel</button>
+    </div>
+  </div>`;
+}
+const pwNoteBlock = r => `<div data-pw-note="${r.id}">${pwNoteInner(r)}</div>`;
+// The same withdrawal can be listed on more than one page, so every copy is redrawn.
+function pwNoteRedraw(id) {
+  document.querySelectorAll(`[data-pw-note="${id}"]`).forEach(el => { el.innerHTML = pwNoteInner(PW_ROWS[id]); });
+}
+function pwNoteEdit(id) {
+  if (PW_DRAFTS[id] === undefined) PW_DRAFTS[id] = PW_ROWS[id].notes || '';
+  pwNoteRedraw(id);
+  const box = [...document.querySelectorAll(`[data-pw-note="${id}"] textarea`)].find(t => t.offsetParent);
+  if (box) box.focus();
+}
+function pwNoteCancel(id) { delete PW_DRAFTS[id]; pwNoteRedraw(id); }
+async function pwNoteSave(id) {
+  try {
+    const d = await ledgerApi(`withdrawals/${id}/notes`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ note: PW_DRAFTS[id] }) });
+    if (!d.ok) { alert('Failed to save the note: ' + (d.error||'unknown error')); return; }
+    PW_ROWS[id].notes = d.note || null;
+  } catch (e) { alert('Network error saving the note.'); return; }
+  delete PW_DRAFTS[id];
+  pwNoteRedraw(id);
+}
+
 // Pending withdrawals with a bank filter (2026-12-13). The dropdown sits above the list and keeps its
 // choice when the list reloads after Confirm / Reverse / Confiscated.
 function renderPendingByBank(el, rows, rowHtml) {
+  rows.forEach(r => { PW_ROWS[r.id] = r; });
   let sel = document.getElementById(el.id + '-bank');
   if (!sel) {
     sel = document.createElement('select');
@@ -6979,9 +7016,11 @@ function renderPendingWithdrawalRow(r) {
     </div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
       <button class="add-btn" onclick="confirmWithdrawal(${r.id})"><i class="ti ti-check"></i> Confirm</button>
+      ${pwNoteButton(r)}
       <button class="add-btn" onclick="reverseWithdrawal(${r.id})"><i class="ti ti-arrow-back-up"></i> Reverse</button>
       <button class="add-btn" onclick="confiscateWithdrawal(${r.id})" style="color:var(--red);border-color:var(--red)"><i class="ti ti-ban"></i> Confiscated</button>
     </div>
+    ${pwNoteBlock(r)}
   </div>`;
 }
 
@@ -6990,6 +7029,7 @@ function renderProcessedWithdrawalRow(r) {
     <div>
       <div style="color:var(--text3);font-size:11px">${formatLedgerDate(r.date)}</div>
       ${r.account_code || '—'} — ${r.bookie} <span style="color:var(--text3)">(${r.profile}) £${r.amount.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})}</span>
+      ${pwNoteText(r)}
     </div>
     <button class="add-btn" onclick="reverseWithdrawal(${r.id})"><i class="ti ti-arrow-back-up"></i> Reverse</button>
   </div>`;
@@ -7703,8 +7743,10 @@ async function loadDashboardPendingWithdrawals() {
           ${CURRENT_USER_ROLE !== 'staff' ? `<button class="add-btn" onclick="dashboardConfirmWithdrawal(${r.id})"><i class="ti ti-check"></i> Confirm</button>` : ''}
           <button class="add-btn" onclick="dashboardReverseWithdrawal(${r.id})"><i class="ti ti-arrow-back-up"></i> Reverse</button>
           <button class="add-btn" onclick="dashboardConfiscateWithdrawal(${r.id})" style="color:var(--red);border-color:var(--red)"><i class="ti ti-ban"></i> Confiscated</button>
+          ${pwNoteButton(r)}
         </div>
       </div>
+      ${pwNoteBlock(r)}
     </div>`);
   } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load pending withdrawals.</div>'; }
 }
@@ -8617,8 +8659,10 @@ async function loadMoneyPendingWithdrawals() {
           ${CURRENT_USER_ROLE !== 'staff' ? `<button class="add-btn" onclick="moneyConfirmWithdrawal(${r.id})"><i class="ti ti-check"></i> Confirm</button>` : ''}
           <button class="add-btn" onclick="moneyReverseWithdrawal(${r.id})"><i class="ti ti-arrow-back-up"></i> Reverse</button>
           <button class="add-btn" onclick="moneyConfiscateWithdrawal(${r.id})" style="color:var(--red);border-color:var(--red)"><i class="ti ti-ban"></i> Confiscated</button>
+          ${pwNoteButton(r)}
         </div>
       </div>
+      ${pwNoteBlock(r)}
     </div>`);
   } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load pending withdrawals.</div>'; }
 }

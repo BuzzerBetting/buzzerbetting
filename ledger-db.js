@@ -541,6 +541,8 @@ CREATE INDEX IF NOT EXISTS idx_pen_taker_overrides_match ON pen_taker_overrides(
 // already existed with live data before this column was added; CREATE TABLE IF NOT EXISTS
 // only creates a brand new table, it never adds columns to one that's already there.
 try { db.exec(`ALTER TABLE withdrawals ADD COLUMN reversed_at TEXT`); } catch (e) { /* already exists */ }
+// Free-text note on a withdrawal, written from the pending list (2026-12-13).
+try { db.exec(`ALTER TABLE withdrawals ADD COLUMN notes TEXT`); } catch (e) { /* already exists */ }
 // SkyBet accounts that have been cut off from the Acca Freeze promo.
 try { db.exec(`ALTER TABLE accounts ADD COLUMN freeze_gubbed INTEGER NOT NULL DEFAULT 0`); } catch (e) { /* already exists */ }
 
