@@ -774,6 +774,10 @@ router.patch('/accounts/:id', (req, res) => {
       db.prepare(`UPDATE accounts SET freeze_gubbed = ?, updated_at = datetime('now') WHERE id = ?`).run(req.body.freeze_gubbed ? 1 : 0, req.params.id);
       updated.freeze_gubbed = req.body.freeze_gubbed ? 1 : 0;
     }
+    if (typeof req.body.balance_checked === 'boolean') {
+      db.prepare(`UPDATE accounts SET balance_checked = ? WHERE id = ?`).run(req.body.balance_checked ? 1 : 0, req.params.id);
+      updated.balance_checked = req.body.balance_checked ? 1 : 0;
+    }
     res.json({ ok: true, account: updated });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });

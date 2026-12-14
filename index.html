@@ -1697,6 +1697,9 @@ tr.ba-placed > td{background:var(--green-bg) !important}
         <button onclick="openMoneyPrompt('deposit')" style="background:var(--green);color:#fff;border:none;border-radius:var(--radius);padding:11px;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit">Deposit</button>
         <button onclick="openMoneyPrompt('withdraw')" style="background:var(--red);color:#fff;border:none;border-radius:var(--radius);padding:11px;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit">Withdraw</button>
       </div>
+      <label id="account-modal-checked" style="display:flex;align-items:center;justify-content:center;gap:9px;margin-bottom:8px;padding:11px;background:#f97316;color:#fff;border-radius:var(--radius);font-size:14px;font-weight:500;cursor:pointer">
+        <input type="checkbox" id="account-modal-checked-box" onchange="setBalanceChecked(this.checked)" style="width:16px;height:16px;margin:0"> Balance Checked
+      </label>
       <label id="account-modal-gubbed" style="display:none;align-items:center;justify-content:center;gap:9px;margin-bottom:8px;padding:11px;background:#2563eb;color:#fff;border-radius:var(--radius);font-size:14px;font-weight:500;cursor:pointer">
         <input type="checkbox" id="account-modal-gubbed-box" onchange="setFreezeGubbed(this.checked)" style="width:16px;height:16px;margin:0"> Freeze gubbed
       </label>
@@ -5979,7 +5982,7 @@ function renderAccountsGrid() {
     const openStake = a.open_stake || 0;
     const idleDays = a.is_dormant && a.last_activity ? Math.floor((Date.now() - new Date(a.last_activity).getTime()) / 86400000) : null;
     return `<div class="live-accts-cell" style="background:${cfg.bg};color:${cfg.color}" onclick="openAccountModal(${a.id})" title="${a.is_dormant ? `Dormant — no activity for ${idleDays} days` : ''}">
-      <div class="id">${escapeHtml(mainLabel)}${a.bookie === 'SkyBet' && !a.freeze_gubbed ? '<span title="Good for freeze" style="display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:#2563eb;color:#fff;font-size:9px;line-height:1;margin-left:4px;vertical-align:middle">✓</span>' : ''}</div>
+      <div class="id">${escapeHtml(mainLabel)}${a.bookie === 'SkyBet' && !a.freeze_gubbed ? '<span title="Good for freeze" style="display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:#2563eb;color:#fff;font-size:9px;line-height:1;margin-left:4px;vertical-align:middle">✓</span>' : ''}${!a.balance_checked && (a.status === 'good' || a.status === 'restricted') ? '<span title="Balance not checked" style="display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:#f97316;color:#fff;font-size:9px;line-height:1;margin-left:4px;vertical-align:middle">✓</span>' : ''}</div>
       ${showBalance ? `<div class="bal">£${(a.balance||0).toLocaleString('en-GB',{minimumFractionDigits:0,maximumFractionDigits:2})}</div>` : ''}
       ${a.is_dormant ? `<div style="font-size:9px;font-weight:600">Dormant · ${idleDays}d</div>` : ''}
       ${showOpenStake && openStake>0 ? `<div style="font-size:10px;color:#3b82f6;font-weight:600">+£${openStake.toLocaleString('en-GB',{maximumFractionDigits:2})} open</div>` : ''}
@@ -6449,6 +6452,7 @@ function openAccountModal(accountId) {
 
   document.getElementById('account-modal-gubbed').style.display = acc.bookie === 'SkyBet' ? 'flex' : 'none';
   document.getElementById('account-modal-gubbed-box').checked = !!acc.freeze_gubbed;
+  document.getElementById('account-modal-checked-box').checked = !!acc.balance_checked;
 
   document.getElementById('account-money-prompt').style.display = 'none';
   document.getElementById('account-balance-override-toggle').checked = false;
@@ -6731,6 +6735,19 @@ async function setFreezeGubbed(gubbed) {
     [ACTIVE_ACCOUNT, ...ALL_ACCOUNTS, ...LEDGER_ACCOUNTS].filter(a => a.id === id).forEach(a => { a.freeze_gubbed = gubbed ? 1 : 0; });
     if (document.getElementById('view-ledger-accounts').style.display !== 'none') renderAccountsGrid();
   } catch (e) { box.checked = !gubbed; msgEl.innerHTML = '<span style="color:var(--red)">Network error</span>'; }
+}
+
+async function setBalanceChecked(checked) {
+  if (!ACTIVE_ACCOUNT) return;
+  const id = ACTIVE_ACCOUNT.id;
+  const box = document.getElementById('account-modal-checked-box');
+  const msgEl = document.getElementById('account-modal-msg');
+  try {
+    const d = await ledgerApi('accounts/'+id, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ balance_checked: checked }) });
+    if (!d.ok) { box.checked = !checked; msgEl.innerHTML = `<span style="color:var(--red)">${d.error||'Failed to save'}</span>`; return; }
+    [ACTIVE_ACCOUNT, ...ALL_ACCOUNTS, ...LEDGER_ACCOUNTS].filter(a => a.id === id).forEach(a => { a.balance_checked = checked ? 1 : 0; });
+    if (document.getElementById('view-ledger-accounts').style.display !== 'none') renderAccountsGrid();
+  } catch (e) { box.checked = !checked; msgEl.innerHTML = '<span style="color:var(--red)">Network error</span>'; }
 }
 
 async function setAccountStatus(status) {

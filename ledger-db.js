@@ -545,6 +545,8 @@ try { db.exec(`ALTER TABLE withdrawals ADD COLUMN reversed_at TEXT`); } catch (e
 try { db.exec(`ALTER TABLE withdrawals ADD COLUMN notes TEXT`); } catch (e) { /* already exists */ }
 // SkyBet accounts that have been cut off from the Acca Freeze promo.
 try { db.exec(`ALTER TABLE accounts ADD COLUMN freeze_gubbed INTEGER NOT NULL DEFAULT 0`); } catch (e) { /* already exists */ }
+// Manual balance audit (2026-12-14): 0 = not yet checked, shows an orange tick on the account cell.
+try { db.exec(`ALTER TABLE accounts ADD COLUMN balance_checked INTEGER NOT NULL DEFAULT 0`); } catch (e) { /* already exists */ }
 
 // Locked Funds review process (2026-10-16): every entry starts 'fresh' (not yet checked) and
 // is worked to 'in_progress' (with notes), 'unlocked' (money restored to the account / back
