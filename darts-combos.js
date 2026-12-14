@@ -16,6 +16,10 @@ const fs = require('fs');
 const path = require('path');
 const BB_PRICED = path.join(__dirname, 'oc-scraper', 'data', 'darts_bb_all_priced.json');
 const BB_MAX_AGE_MIN = 60;
+// 2026-12-14 (user): "X to Win the Match and Have N+ Bull Finishes". Fair before correlation = BFEX win fair
+// (from darts_bb_fair_scan) x bet365's bull ladder de-vigged; same builder check supplies the correlation.
+const WINBULL = path.join(__dirname, 'oc-scraper', 'data', 'darts_winbull_priced.json');
+const isWinBull = type => String(type).startsWith('darts|winbull|');
 const WIN_RE = /^(.+?) to win the match and (?:throw|hit) (\d+)\+ 180'?s?$/i;
 
 const POST_MIN_EV = 1.05;      // after correlation
@@ -60,12 +64,12 @@ function leg180(rows, player, n) {
   return { p: (1 / sides.o) / (1 / sides.o + 1 / sides.u), odds: sides.o };
 }
 // "0" / "1+" / "N+" ladder -> power de-vig fitted on the 0 / 1+ pair (same method as oc/darts_props.py).
-function legCheckouts(rows, player, m) {
+function legCheckouts(rows, player, m, playerMarket = /^player total 100\+ checkouts$/i, matchMarket = /^total 100\+ checkouts in match$/i) {
   const ladder = {};
   for (const r of rows) {
     if (player) {
-      if (!/^player total 100\+ checkouts$/i.test(r.market) || surname(r.player) !== surname(player)) continue;
-    } else if (!/^total 100\+ checkouts in match$/i.test(r.market)) continue;
+      if (!playerMarket.test(r.market) || surname(r.player) !== surname(player)) continue;
+    } else if (!matchMarket.test(r.market)) continue;
     ladder[String(r.selection).replace(/\s+/g, '')] = r.odds;
   }
   const o0 = ladder['0'], o1 = ladder['1+'], on = ladder[`${m}+`];
@@ -139,6 +143,34 @@ function create(db) {
     return [...out.values()].filter(c => c.kickoff > now);
   }
 
+  // "Win the match + N+ bull finishes": BFEX win fair from the scan, bull leg off bet365.
+  function winBullCandidates(now, b365) {
+    let data;
+    try { data = JSON.parse(fs.readFileSync(WINBULL, 'utf8')); } catch (_) { return []; }
+    if (!(now / 1000 - data.updated < BB_MAX_AGE_MIN * 60)) return [];
+    const out = new Map();
+    for (const r of data.rows || []) {
+      const ek = eventKey(r.event), rows = b365.get(ek);
+      if (!rows || !(r.winFair > 1) || !(r.odds > 1)) continue;
+      const type = `darts|winbull|${ek}|${surname(r.player)}`, key = `${type}|${r.n}`;
+      let c = out.get(key);
+      if (!c) {
+        const bull = legCheckouts(rows, r.player, r.n, /^player total bull finishes in match$/i, /^total bull finishes in match$/i);
+        if (!bull) continue;
+        c = { kind: 'winbull', key, type, player: r.player, n: r.n, m: null, event: r.event.replace(/\s+vs\s+/i, ' v '),
+          selection: r.sel, winFair: r.winFair, oBull: bull.odds, indep: r.winFair / bull.p, books: [],
+          kickoff: Date.parse(r.start) || ukTime(rows[0].kickoff, now) };
+        out.set(key, c);
+      }
+      c.books.push({ book: r.bk, odds: r.odds, url: r.url || null });
+    }
+    for (const c of out.values()) {
+      c.books.sort((a, b) => b.odds - a.odds);
+      c.best = c.books[0].odds;
+    }
+    return [...out.values()].filter(c => c.kickoff > now);
+  }
+
   // Every listed combo boost that Bet365 has both legs for.
   function candidates(now = Date.now()) {
     const b365 = new Map();
@@ -173,10 +205,10 @@ function create(db) {
       c.books.sort((a, b) => b.odds - a.odds);
       c.best = c.books[0].odds;
     }
-    return [...out.values()].filter(c => c.kickoff > now).concat(winCandidates(now));
+    return [...out.values()].filter(c => c.kickoff > now).concat(winCandidates(now), winBullCandidates(now, b365));
   }
 
-  const legText = c => c.kind === 'win' ? `${c.player} to win the match + ${c.player} over ${c.n - 0.5} 180s` : c.player
+  const legText = c => c.kind === 'winbull' ? `${c.player} to win the match + ${c.player} ${c.n}+ bull finishes` : c.kind === 'win' ? `${c.player} to win the match + ${c.player} over ${c.n - 0.5} 180s` : c.player
     ? `${c.player} over ${c.n - 0.5} 180s + ${c.player} ${c.m}+ 100+ checkouts`
     : `Match over ${c.n - 0.5} 180s + ${c.m}+ 100+ checkouts in the match`;
   // The longest builder price that still leaves 5% at the best book price.
@@ -188,7 +220,8 @@ function create(db) {
       `**bet365 check needed (darts)** · ${c.event} · ${when}`,
       `Bet Builder: **${legText(c)}**`,
       c.books.map(b => `${b.book} **${money(b.odds)}**`).join(' · '),
-      c.kind === 'win' ? `Fair with no correlation ${money(c.indep)} (BookieBashing).` : `bet365 singles ${money(c.o180)} x ${money(c.oCk)} = ${money(c.o180 * c.oCk)}. Fair with no correlation ${money(c.indep)}. Builder needs to be ${money(maxBuilder(c))} or shorter.`,
+      c.kind === 'winbull' ? `BFEX win fair ${money(c.winFair)} x bet365 ${c.n}+ bulls ${money(c.oBull)} = ${money(c.winFair * c.oBull)}. Fair with no correlation ${money(c.indep)} (bull de-vigged). Correlation factor needs to be ${(c.best / POST_MIN_EV / c.indep).toFixed(2)} or lower.`
+        : c.kind === 'win' ? `Fair with no correlation ${money(c.indep)} (BookieBashing).` : `bet365 singles ${money(c.o180)} x ${money(c.oCk)} = ${money(c.o180 * c.oCk)}. Fair with no correlation ${money(c.indep)}. Builder needs to be ${money(maxBuilder(c))} or shorter.`,
       "Reply with the bet365 bet builder screenshot, and type each leg's odds in the same message.",
     ].join('\n');
   }
@@ -198,7 +231,7 @@ function create(db) {
     const checked = new Set(db.prepare('SELECT type FROM darts_combos WHERE alert_msg_id IS NOT NULL').all().map(r => r.type));
     const pick = new Map();
     for (const c of candidates()) {
-      const floor = c.kind === 'win' ? c.indep : c.o180 * c.oCk;
+      const floor = c.kind === 'winbull' ? c.winFair * c.oBull : c.kind === 'win' ? c.indep : c.o180 * c.oCk;
       if (c.best <= floor || checked.has(c.type) || c.kickoff < Date.now() + 5 * 60000) continue;
       const cur = pick.get(c.type);
       if (!cur || c.n + c.m < cur.n + cur.m) pick.set(c.type, c);
@@ -226,7 +259,12 @@ Rules:
 - The top-level odds are the combined bet builder price. Each leg's odds are that selection's own price, only if it is shown for that selection; never work one out from the combined price.
 - null for any price you cannot see. Never guess.`;
 
-  const prompt = row => row.type.startsWith('darts|win|') ? winPrompt(row) : `You are reading a screenshot of a bet365 darts bet builder for ${row.event}.
+  const winBullPrompt = row => winPrompt(row)
+    .replace('"win"|"180s"|"other"', '"win"|"bulls"|"other"')
+    .replace('"180s" is a count of 180s.', '"bulls" is a count of bull finishes (checkouts finished on the bull).')
+    .replace('wins a 180s leg: "Over 4.5" = 5, "5+" = 5.', 'wins a bull finishes leg: "Over 0.5" = 1, "1+" = 1.');
+
+  const prompt = row => isWinBull(row.type) ? winBullPrompt(row) : row.type.startsWith('darts|win|') ? winPrompt(row) : `You are reading a screenshot of a bet365 darts bet builder for ${row.event}.
 Respond with ONLY a JSON object, no prose, no markdown fences:
 {"oddsDecimal": number|null, "oddsFractional": string|null,
  "legs": [{"stat": "180s"|"checkouts"|"other", "player": string|null, "min": integer|null, "text": string, "oddsDecimal": number|null, "oddsFractional": string|null}]}
@@ -250,15 +288,16 @@ Rules:
     if (!c) return { verdict: 'failed', note: 'No longer available: the boost has gone, the match has started, or bet365 has not been read lately.' };
     const who = l => (row.player ? l.player && surname(l.player) === surname(row.player) : !l.player);
     const legs = parsed.legs || [];
-    const win = c.kind === 'win';
-    const l180 = legs.find(l => l.stat === '180s' && l.min === row.n && who(l));
+    const bulls = c.kind === 'winbull';
+    const win = bulls || c.kind === 'win';
+    const l180 = legs.find(l => l.stat === (bulls ? 'bulls' : '180s') && l.min === row.n && who(l));
     const lCk = win ? legs.find(l => l.stat === 'win' && who(l)) : legs.find(l => l.stat === 'checkouts' && l.min === row.m && who(l));
     if (legs.length !== 2 || !l180 || !lCk) return { verdict: 'unreadable', note: `The selections don't match. I need: ${legText(c)}. Send a new screenshot.` };
     const odds = parseOdds(parsed);
     if (!odds) return { verdict: 'unreadable', note: "I can't see the bet builder price. Send a new screenshot." };
     // typed odds first (only their product matters), then the screenshot's, then the last scrape
     const typed = typedOdds(text);
-    const [o180, oCk] = typed.length === 2 ? typed : [parseOdds(l180) || c.o180, parseOdds(lCk) || c.oCk];
+    const [o180, oCk] = typed.length === 2 ? typed : [parseOdds(l180) || (bulls ? c.oBull : c.o180), parseOdds(lCk) || c.oCk];
     if (!(o180 > 1 && oCk > 1)) return { verdict: 'unreadable', note: "I need both single odds. Send the screenshot again and type each leg's odds in the same message." };
     const factor = odds / (o180 * oCk);
     if (factor < FACTOR_RANGE[0] || factor > FACTOR_RANGE[1]) {
