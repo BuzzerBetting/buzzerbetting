@@ -171,6 +171,32 @@ function create(db) {
     return [...out.values()].filter(c => c.kickoff > now);
   }
 
+  // King of the Oche (win + most 180s + highest checkout, 2026-12-14, user): fair = BookieBashing's correlated
+  // figure; passes when bet365's own price for the same bet is shorter than it.
+  function kingCandidates(now) {
+    let data;
+    try { data = JSON.parse(fs.readFileSync(BB_PRICED, 'utf8')); } catch (_) { return []; }
+    if (!(now / 1000 - data.updated < BB_MAX_AGE_MIN * 60)) return [];
+    const out = new Map();
+    for (const r of data.rows || []) {
+      if (r.bbKind !== 'win&most180s&highest' || !r.player || !(r.fair > 1) || !(r.odds > 1)) continue;
+      const type = `darts|king|${eventKey(r.match)}|${surname(r.player)}`;
+      let c = out.get(type);
+      if (!c) {
+        const day = new Date(`${r.d}T12:00:00Z`);
+        const when = `${day.getUTCDate()} ${day.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }).slice(0, 3)} ${r.t}`;
+        c = { kind: 'king', key: type, type, player: r.player, n: null, m: null, event: r.match, selection: r.sel, indep: r.fair, fairEx: r.fairEx, books: [], kickoff: ukTime(when, now) };
+        out.set(type, c);
+      }
+      c.books.push({ book: r.bk, odds: r.odds, url: r.url || null });
+    }
+    for (const c of out.values()) {
+      c.books.sort((a, b) => b.odds - a.odds);
+      c.best = c.books[0].odds;
+    }
+    return [...out.values()].filter(c => c.kickoff > now);
+  }
+
   // Every listed combo boost that Bet365 has both legs for.
   function candidates(now = Date.now()) {
     const b365 = new Map();
@@ -205,10 +231,10 @@ function create(db) {
       c.books.sort((a, b) => b.odds - a.odds);
       c.best = c.books[0].odds;
     }
-    return [...out.values()].filter(c => c.kickoff > now).concat(winCandidates(now), winBullCandidates(now, b365));
+    return [...out.values()].filter(c => c.kickoff > now).concat(winCandidates(now), winBullCandidates(now, b365), kingCandidates(now));
   }
 
-  const legText = c => c.kind === 'winbull' ? `${c.player} to win the match + ${c.player} ${c.n}+ bull finishes` : c.kind === 'win' ? `${c.player} to win the match + ${c.player} over ${c.n - 0.5} 180s` : c.player
+  const legText = c => c.kind === 'king' ? `${c.player} King of the Oche (win, most 180s and highest checkout)` : c.kind === 'winbull' ? `${c.player} to win the match + ${c.player} ${c.n}+ bull finishes` : c.kind === 'win' ? `${c.player} to win the match + ${c.player} over ${c.n - 0.5} 180s` : c.player
     ? `${c.player} over ${c.n - 0.5} 180s + ${c.player} ${c.m}+ 100+ checkouts`
     : `Match over ${c.n - 0.5} 180s + ${c.m}+ 100+ checkouts in the match`;
   // The longest builder price that still leaves 5% at the best book price.
@@ -216,6 +242,13 @@ function create(db) {
 
   function alertText(c) {
     const when = new Date(c.kickoff).toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    if (c.kind === 'king') return [
+      `**bet365 check needed (darts)** · ${c.event} · ${when}`,
+      `**${legText(c)}**`,
+      c.books.map(b => `${b.book} **${money(b.odds)}**`).join(' · '),
+      `BookieBashing fair **${money(c.indep)}**${c.fairEx > 1 ? ` (${money(c.fairEx)} using the exchange win price)` : ''}. bet365 needs to be shorter than ${money(c.indep)}.`,
+      'Reply with the bet365 screenshot showing that price.',
+    ].join('\n');
     return [
       `**bet365 check needed (darts)** · ${c.event} · ${when}`,
       `Bet Builder: **${legText(c)}**`,
@@ -231,7 +264,7 @@ function create(db) {
     const checked = new Set(db.prepare('SELECT type FROM darts_combos WHERE alert_msg_id IS NOT NULL').all().map(r => r.type));
     const pick = new Map();
     for (const c of candidates()) {
-      const floor = c.kind === 'winbull' ? c.winFair * c.oBull : c.kind === 'win' ? c.indep : c.o180 * c.oCk;
+      const floor = c.kind === 'king' ? c.indep * POST_MIN_EV : c.kind === 'winbull' ? c.winFair * c.oBull : c.kind === 'win' ? c.indep : c.o180 * c.oCk;
       if (c.best <= floor || checked.has(c.type) || c.kickoff < Date.now() + 5 * 60000) continue;
       const cur = pick.get(c.type);
       if (!cur || c.n + c.m < cur.n + cur.m) pick.set(c.type, c);
@@ -264,7 +297,13 @@ Rules:
     .replace('"180s" is a count of 180s.', '"bulls" is a count of bull finishes (checkouts finished on the bull).')
     .replace('wins a 180s leg: "Over 4.5" = 5, "5+" = 5.', 'wins a bull finishes leg: "Over 0.5" = 1, "1+" = 1.');
 
-  const prompt = row => isWinBull(row.type) ? winBullPrompt(row) : row.type.startsWith('darts|win|') ? winPrompt(row) : `You are reading a screenshot of a bet365 darts bet builder for ${row.event}.
+  const kingPrompt = row => `You are reading a bet365 screenshot for the darts match ${row.event}.
+We want bet365's price for ${row.player} to do all three: win the match, hit the most 180s and hit the highest checkout (also called "King of the Oche"). It may be one market or a three-leg bet builder.
+Respond with ONLY a JSON object, no prose, no markdown fences:
+{"isThatBet": boolean, "oddsDecimal": number|null, "oddsFractional": string|null}
+"isThatBet" is true only if the price shown is for exactly that bet and that player. null for a price you cannot see. Never guess.`;
+
+  const prompt = row => row.type.startsWith('darts|king|') ? kingPrompt(row) : isWinBull(row.type) ? winBullPrompt(row) : row.type.startsWith('darts|win|') ? winPrompt(row) : `You are reading a screenshot of a bet365 darts bet builder for ${row.event}.
 Respond with ONLY a JSON object, no prose, no markdown fences:
 {"oddsDecimal": number|null, "oddsFractional": string|null,
  "legs": [{"stat": "180s"|"checkouts"|"other", "player": string|null, "min": integer|null, "text": string, "oddsDecimal": number|null, "oddsFractional": string|null}]}
@@ -286,6 +325,16 @@ Rules:
   function judge(row, parsed, text) {
     const c = candidates().find(x => x.key === row.key);
     if (!c) return { verdict: 'failed', note: 'No longer available: the boost has gone, the match has started, or bet365 has not been read lately.' };
+    if (c.kind === 'king') {
+      if (!parsed.isThatBet) return { verdict: 'unreadable', note: `I need bet365's price for ${legText(c)}. Send a new screenshot.` };
+      const typedPrice = typedOdds(text);
+      const price = typedPrice.length === 1 ? typedPrice[0] : parseOdds(parsed);
+      if (!price) return { verdict: 'unreadable', note: "I can't see the price. Send a new screenshot." };
+      const sums = `bet365 ${money(price)}, BookieBashing fair ${money(c.indep)}`;
+      return price < c.indep && c.best / c.indep >= POST_MIN_EV
+        ? { verdict: 'passed', odds: price, factor: 1, note: `${sums}: +${((c.best / c.indep - 1) * 100).toFixed(1)}% at ${money(c.best)}. Added to Normal +EV.` }
+        : { verdict: 'failed', odds: price, factor: 1, note: `${sums}: not posted (bet365 must be shorter than the fair, with 5%+ at ${money(c.best)}).` };
+    }
     const who = l => (row.player ? l.player && surname(l.player) === surname(row.player) : !l.player);
     const legs = parsed.legs || [];
     const bulls = c.kind === 'winbull';
@@ -347,7 +396,7 @@ Rules:
           d: ko.toLocaleDateString('en-CA', { timeZone: 'Europe/London' }),
           match: c.event, mkt: 'Darts Bet Builder', sel: c.selection, bk: b.book, odds: b.odds, fair: +fair.toFixed(2),
           ev: +((b.odds / fair - 1) * 100).toFixed(2), conf: 'green', url: b.url || null,
-          ...(c.kind === 'win' ? { source: 'wop', bbFair: c.indep, b365Odds: chk.b365_builder } : { source: 'b365' }),
+          ...(c.kind === 'win' || c.kind === 'king' ? { source: 'wop', bbFair: c.indep, b365Odds: chk.b365_builder } : { source: 'b365' }),
         });
       }
     }
