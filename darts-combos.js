@@ -172,7 +172,8 @@ function create(db) {
   }
 
   // King of the Oche (win + most 180s + highest checkout, 2026-12-14, user): fair = BookieBashing's correlated
-  // figure; passes when bet365's own price for the same bet is shorter than it.
+  // model run on the BFEX win
+  // fair; passes when bet365's own price for the same bet is shorter than it.
   function kingCandidates(now) {
     let data;
     try { data = JSON.parse(fs.readFileSync(BB_PRICED, 'utf8')); } catch (_) { return []; }
@@ -185,7 +186,7 @@ function create(db) {
       if (!c) {
         const day = new Date(`${r.d}T12:00:00Z`);
         const when = `${day.getUTCDate()} ${day.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }).slice(0, 3)} ${r.t}`;
-        c = { kind: 'king', key: type, type, player: r.player, n: null, m: null, event: r.match, selection: r.sel, indep: r.fair, fairEx: r.fairEx, books: [], kickoff: ukTime(when, now) };
+        c = { kind: 'king', key: type, type, player: r.player, n: null, m: null, event: r.match, selection: r.sel, indep: r.fair, winFair: r.winFair, fairBb: r.fairBb, books: [], kickoff: ukTime(when, now) };
         out.set(type, c);
       }
       c.books.push({ book: r.bk, odds: r.odds, url: r.url || null });
@@ -246,7 +247,7 @@ function create(db) {
       `**bet365 check needed (darts)** · ${c.event} · ${when}`,
       `**${legText(c)}**`,
       c.books.map(b => `${b.book} **${money(b.odds)}**`).join(' · '),
-      `BookieBashing fair **${money(c.indep)}**${c.fairEx > 1 ? ` (${money(c.fairEx)} using the exchange win price)` : ''}. bet365 needs to be shorter than ${money(c.indep)}.`,
+      `Fair **${money(c.indep)}** (BookieBashing's model on the BFEX win fair ${money(c.winFair)})${c.fairBb > 1 ? `; their page shows ${money(c.fairBb)}` : ''}. bet365 needs to be shorter than ${money(c.indep)}.`,
       'Reply with the bet365 screenshot showing that price.',
     ].join('\n');
     return [
@@ -330,7 +331,7 @@ Rules:
       const typedPrice = typedOdds(text);
       const price = typedPrice.length === 1 ? typedPrice[0] : parseOdds(parsed);
       if (!price) return { verdict: 'unreadable', note: "I can't see the price. Send a new screenshot." };
-      const sums = `bet365 ${money(price)}, BookieBashing fair ${money(c.indep)}`;
+      const sums = `bet365 ${money(price)}, fair ${money(c.indep)}`;
       return price < c.indep && c.best / c.indep >= POST_MIN_EV
         ? { verdict: 'passed', odds: price, factor: 1, note: `${sums}: +${((c.best / c.indep - 1) * 100).toFixed(1)}% at ${money(c.best)}. Added to Normal +EV.` }
         : { verdict: 'failed', odds: price, factor: 1, note: `${sums}: not posted (bet365 must be shorter than the fair, with 5%+ at ${money(c.best)}).` };
