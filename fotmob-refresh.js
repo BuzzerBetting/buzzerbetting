@@ -5,7 +5,7 @@
 // and on Jordan's Discord webhook if one is saved. FotMob's script is only read as text, never run.
 const fs = require('fs');
 const path = require('path');
-const { xMas, currentValues, validValues, VALUES_PATH, UA } = require('./fotmob-xmas');
+const { xMas, currentValues, validValues, currentTurnstile, turnstileExpiresAt, VALUES_PATH, UA } = require('./fotmob-xmas');
 
 const CHECK_EVERY_MS = 5 * 60 * 1000;
 const REPEAT_ALERT_MS = 6 * 3600 * 1000;
@@ -19,7 +19,8 @@ async function testValues(values) {
   // unique each time: FotMob's CDN replays a recent good answer for a few seconds, which would hide a rejection
   const url = `/api/data/matches?date=${today()}&_=${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const r = await fetch('https://www.fotmob.com' + url, {
-    headers: { 'User-Agent': UA, 'Accept': 'application/json', 'Referer': 'https://www.fotmob.com/', 'x-mas': xMas(url, Date.now(), values) },
+    headers: { 'User-Agent': UA, 'Accept': 'application/json', 'Referer': 'https://www.fotmob.com/', 'x-mas': xMas(url, Date.now(), values),
+      ...(currentTurnstile() ? { Cookie: 'turnstile_verified=' + currentTurnstile().cookie.replace(/^turnstile_verified=/, '') } : {}) },
     signal: AbortSignal.timeout(20000)
   });
   if (r.status !== 200) return r.status;
@@ -95,6 +96,13 @@ async function checkOnce({ test = testValues, extract = extractFromSite, save = 
       return 'refresh-failed';
     }
   }
+  // 2026-12-15: FotMob's Cloudflare Turnstile check. Only a real browser can earn the cookie (see fotmob-xmas.js).
+  if (status === 403) {
+    await alertOnce('turnstile', 'FotMob needs a fresh Turnstile cookie',
+      'FotMob is asking for its Turnstile check and the saved cookie is missing, expired or refused. Get a new turnstile_verified cookie from a browser on fotmob.com and save it to data/fotmob_turnstile.json.', send);
+    state.fails++;
+    return 'turnstile';
+  }
   if (status !== 200) {
     if (++state.fails >= FAILS_BEFORE_ALERT) {
       await alertOnce('down', 'FotMob is not responding properly',
@@ -103,6 +111,12 @@ async function checkOnce({ test = testValues, extract = extractFromSite, save = 
     return 'failed';
   }
   state.fails = 0;
+  // warn a day ahead so the cookie can be renewed before the scans go dark
+  const ts = currentTurnstile();
+  if (ts && turnstileExpiresAt(ts.cookie) - Date.now() < 24 * 3600e3) {
+    await alertOnce('turnstile-expiring', 'FotMob Turnstile cookie runs out within a day',
+      'Get a fresh turnstile_verified cookie from a browser on fotmob.com and save it to data/fotmob_turnstile.json before it expires.', send);
+  }
   state.emptyFor = empty() ? state.emptyFor + 1 : 0;
   if (state.emptyFor >= FAILS_BEFORE_ALERT) {
     await alertOnce('empty', "The scanner's match list is empty",

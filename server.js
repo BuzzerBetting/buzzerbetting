@@ -723,7 +723,7 @@ require('./notifications-poller').startLineupNotifier();
 
 // FotMob header values: re-fetch them when FotMob changes its site, warn if that fails (2026-12-05).
 // /api/fotmob-values hands them to the Netlify functions (they are public, read from FotMob's own site).
-app.get('/api/fotmob-values', (req, res) => res.json({ ok: true, values: require('./fotmob-xmas').currentValues() }));
+app.get('/api/fotmob-values', (req, res) => res.json({ ok: true, values: require('./fotmob-xmas').currentValues(), turnstile: require('./fotmob-xmas').currentTurnstile() }));
 require('./fotmob-refresh').startFotmobWatch();
 
 // Background: post new Bet Alerts to each user's Discord webhook (every 60s, no browser needed).
