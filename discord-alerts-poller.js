@@ -160,16 +160,18 @@ async function betsFrom(paths) {
 }
 
 // index.html mergeHorseDoubleDuplicates — one row per (mkt, sel) / horse legKey, highest EV kept.
+// index.html nevMatchKeyed: "Yes" / "Over x" repeats across fixtures.
+const matchKeyed = b => /^(yes|no)$|^(over|under) /i.test(String(b.sel || ''));
 function mergeDuplicates(bets) {
   const groups = new Map(), out = [];
   for (const b of bets) {
     const key = ((b.mkt === 'Horse Double' || b.mkt === 'Horse Win') && b.legKey) ? ('leg:' + b.mkt + '|' + b.legKey)
-      : (b.sel ? ('sel:' + b.mkt + '|' + b.sel) : null);
+      : (b.sel ? ('sel:' + b.mkt + '|' + (matchKeyed(b) ? b.match + '|' : '') + b.sel) : null);
     if (!key) { out.push(b); continue; }
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(b);
   }
-  groups.forEach(g => out.push(g.slice().sort((x, y) => (y.ev ?? -Infinity) - (x.ev ?? -Infinity))[0]));
+  groups.forEach(g => out.push(g.slice().sort((x, y) => matchKeyed(x) ? y.odds - x.odds : (y.ev ?? -Infinity) - (x.ev ?? -Infinity))[0]));
   return out;
 }
 
@@ -251,6 +253,8 @@ const BUILDERS = {
     return bets.filter(b => (!b.source || b.source === 'bfex' || b.source === 'wh' || b.source === 'b365' || b.source === 'wop') && !kickoffPassed(b.d, b.t) && ctx.bookOk(b.bk))
       .map(b => {
         const notes = [];
+        // 2026-12-15: only value backed AND laid; ev is the locked % at 2% commission.
+        if (b.blOnly) notes.push('🔁 BACK & LAY only — not value as a straight bet');
         // 2026-11-15: thin BFEX market, fair is the lay price with £100+ available — flag it.
         if (b.lowBfex) notes.push(`⚠️ fair = BFEX lay price (thin market, £${Math.round(num(b.matched) || 0)} matched)`);
         if (b.source === 'wop') notes.push(`fairs: Pinnacle ${num(b.pinFair)}, BB ${num(b.bbFair)} · bet365 checked at ${num(b.b365Odds)}`);
@@ -262,7 +266,7 @@ const BUILDERS = {
         if (b.csDutch) notes.push(`CS dutch (bbp) ${num(b.csDutch.odds)}: ${b.csDutch.legs.map(l => `${l.sel} @ ${num(l.odds)} ${l.bk} ${Math.round(num(l.stakePct))}%`).join(', ')}`);
         // 2026-11-16: this price + the other side of the source line locks a profit.
         if (b.dutch) notes.push(`🔒 DUTCH +${num(b.dutch.lockPct)}% vs ${b.dutch.bk} ${b.dutch.sel} @ ${num(b.dutch.odds)}`);
-        return { match: b.match, market: b.mkt, selection: b.sel, bk: bookName(b.bk), odds: num(b.odds), fair: num(b.fair), ev: num(b.ev), t: b.t, d: b.d, matchId: b.matchId,
+        return { match: b.match, market: b.mkt, selection: b.sel, bk: bookName(b.bk), odds: num(b.odds), fair: num(b.fair), ev: num(b.ev), evLabel: b.blOnly ? 'locked B&L' : undefined, t: b.t, d: b.d, matchId: b.matchId,
           extra: notes.length ? notes.join(' · ') : undefined };
       });
   },

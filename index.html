@@ -10975,7 +10975,7 @@ async function baCopyBet(text,btn){
 }
 function copyOddscheckerLine(i,btn){
   const b=ocEvBets[i]; if(!b)return;
-  const text=baCopyBetText(b.t,b.match,b.mkt,b.sel,b.odds.toFixed(2),b.fair.toFixed(2),`+${b.ev.toFixed(2)}%`,ocBookieName(b.bk));
+  const text=baCopyBetText(b.t,b.match,b.mkt,b.sel,b.odds.toFixed(2),b.fair.toFixed(2),`${b.blOnly?'B&L ':''}+${b.ev.toFixed(2)}%`,ocBookieName(b.bk));
   baCopyBet(text,btn);
 }
 
@@ -11129,7 +11129,7 @@ function renderOddscheckerEV(){
   const shown=ocEvBets.map((b,i)=>({b,i})).filter(({b})=>(!b.source||b.source==='bfex'||b.source==='wh'||b.source==='b365'||b.source==='wop')&&!gvKickoffPassed(b.d,b.t)&&!nevHideAtPassed(b)&&((typeof baBookEnabled!=='function')||baBookEnabled(b.bk)));
   const ocSortMode=getBaSort('oc-ev');
   shown.sort((x,y)=>ocSortMode==='time'?(baTimeSortKey(x.b)-baTimeSortKey(y.b)):(y.b.ev-x.b.ev));
-  if(NEV_OVERLAP_ON){ if(!KELLY_SETTINGS&&!kellyHeaderSettings())loadKellySettings().then(()=>renderOddscheckerEV()); try{nevComputeOverlap(shown.map(({b})=>b));}catch(e){console.error('overlap kelly',e);NEV_OVERLAP=new Map();NEV_OVERLAP_INFO={groups:[],skipped:0};} } else { NEV_OVERLAP=new Map(); }
+  if(NEV_OVERLAP_ON){ if(!KELLY_SETTINGS&&!kellyHeaderSettings())loadKellySettings().then(()=>renderOddscheckerEV()); try{nevComputeOverlap(shown.map(({b})=>b).filter(b=>!b.blOnly));}catch(e){console.error('overlap kelly',e);NEV_OVERLAP=new Map();NEV_OVERLAP_INFO={groups:[],skipped:0};} } else { NEV_OVERLAP=new Map(); }
   nevRenderOverlapNote();
   const countEl=document.getElementById('oc-ev-smeta-count');
   if(countEl)countEl.textContent=`${shown.length} value bet${shown.length===1?'':'s'} found`;
@@ -11137,6 +11137,13 @@ function renderOddscheckerEV(){
   shown.forEach(({b,i})=>{
     const mS=OC_EV_MARKET_BADGE[b.mkt]||'background:var(--surface2);color:var(--text2)';
     const eS=b.ev>=20?'background:var(--green-bg);color:var(--green)':'background:var(--amber-bg);color:var(--amber)';
+    let evHtml=`<span class="badge" style="${eS}">+${b.ev.toFixed(1)}%</span>`;
+    if(b.blOnly){
+      const k=nevLegKey(b), bk=k&&nevAdj(b,NEV_BOOKS[k]);
+      const lk=bk&&bk.lay?nevLock(100,Number(b.odds),Number(bk.lay),bfexComm()):null;
+      const pct=lk?lk.profit:b.ev;
+      evHtml=`<span class="badge" style="${pct>0?'background:var(--green-bg);color:var(--green)':'background:var(--surface2);color:var(--red)'}" title="Back &amp; lay only: not value as a straight bet (Betfair's Yes price runs short on this market). Percentage is the profit locked on the back stake.">B&amp;L ${pct>0?'+':''}${pct.toFixed(1)}%</span>`;
+    }
     // Colour the fair price by the same confidence deriveBfexFair judged it with — matches
     // the green/orange/red key already used on the lineup fair-odds view (only green/yellow
     // ever reach here; red/none are filtered out server-side before a bet is even alerted).
@@ -11154,6 +11161,7 @@ function renderOddscheckerEV(){
     const wopTip=b.source==='wop'&&!b.pinFair?` title="BookieBashing ${Number(b.bbFair).toFixed(2)} with no correlation, adjusted by bet365's builder. Staff checked bet365 at ${Number(b.b365Odds).toFixed(2)}."`:b.source==='wop'?` title="Pinnacle ${Number(b.pinFair).toFixed(2)}, BookieBashing ${Number(b.bbFair).toFixed(2)} (the longer one is used). Staff checked bet365 at ${Number(b.b365Odds).toFixed(2)}."`:'';
     const modelTip=b.model?' title="Independent model fair (Match State model: Betfair correct-score grids + team goal lines, bet365 via Oddschecker as fallback). Not a direct BFEX market price."':'';
     const fairCell=sourceLabel?`<span${whTip||modelTip||wopTip}>${b.fair.toFixed(2)} <span style="color:var(--text3);font-size:11px">(${sourceLabel})</span></span>`:b.fair.toFixed(2);
+    const stretchCmp=typeof b.rawFair==='number'?`<div style="font-size:10px;color:var(--text3)" title="Betfair's fair is ${b.rawFair.toFixed(2)}. 2016-26 results: this 'Yes' happens only about 80% as often as priced, so it is lengthened by 25%.">BFEX ${b.rawFair.toFixed(2)} ×1.25</div>`:'';
     const modelCmp=(typeof b.modelFair==='number'&&!b.model)?`<div style="font-size:10px;color:var(--text3)" title="What our independent Match State model gives for this market (cross-check; the BFEX fair above is used)">model ${b.modelFair.toFixed(2)}</div>`:((b.model&&typeof b.bfexFair==='number')?`<div style="font-size:10px;color:var(--red)" title="BFEX was too thin / failed the criteria for this market, so the model fair is used. BFEX lay-based fair was ${b.bfexFair.toFixed(2)}">BFEX ${b.bfexFair.toFixed(2)} (thin)</div>`:'');
     // Dutch flag (2026-11-16): this price + the other side of the source line locks a profit.
     const dutchHtml=b.dutch?`<div style="margin-top:3px"><span class="badge" style="background:var(--green-bg,#dcfce7);color:var(--green);font-weight:600" title="Back this at ${b.odds.toFixed(2)} and ${escapeHtml(b.dutch.sel)} at ${Number(b.dutch.odds).toFixed(2)} with ${escapeHtml(b.dutch.bk)}: profit locked whatever happens">DUTCH +${Number(b.dutch.lockPct).toFixed(2)}% vs ${escapeHtml(b.dutch.bk)} ${escapeHtml(b.dutch.sel)} @ ${Number(b.dutch.odds).toFixed(2)}</span></div>`:'';
@@ -11164,7 +11172,7 @@ function renderOddscheckerEV(){
     const pl=baPlacedRow(b.match,b.mkt,b.sel);
     const tr=document.createElement('tr');
     if(pl.placed)tr.className='ba-placed';
-    tr.innerHTML=`<td style="color:var(--text2)">${b.t}</td><td style="font-weight:500">${boostIcon}${b.match}</td><td><span class="badge" style="${mS}">${b.mkt}</span></td>${nevSelCell(b,dutchHtml+csdHtml)}<td class="r tn" style="color:${fairColor};font-weight:500">${fairCell}${modelCmp}</td><td class="r tn" style="color:var(--text2)">${lastTraded}</td><td class="r tn" style="color:var(--text2)">${matched}</td>${nevLayCell(b)}<td class="r" style="color:var(--text2);font-size:12px;line-height:1.5">${ocBookieLinesHtml(b)}</td><td class="r tn" style="font-weight:500">${b.odds.toFixed(2)}</td>${baCheckedCell(baCheckedIso(b,b.bk),baBkChangedNote(b,b.bk))}<td class="r"><span class="badge" style="${eS}">+${b.ev.toFixed(1)}%</span></td>${pl.watchTd}<td class="r" style="white-space:nowrap">${betLinkBtn(b.url,b.bk)}<button onclick="logNormalEvBet(${i})" title="Log this bet" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;color:var(--text2);line-height:1"><i class="ti ti-plus"></i> Log</button> ${nevBlBtn(i,b)}<button onclick="copyOddscheckerLine(${i},this)" title="Copy bet" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;color:var(--text2);line-height:1"><i class="ti ti-copy"></i></button>${kellyRowBtn(`oc-ev|${b.match}|${b.mkt}|${b.sel}|${b.bk}`,b.odds,b.fair)}${pl.btn('oc-ev',i)}</td>`;
+    tr.innerHTML=`<td style="color:var(--text2)">${b.t}</td><td style="font-weight:500">${boostIcon}${b.match}</td><td><span class="badge" style="${mS}">${b.mkt}</span></td>${nevSelCell(b,dutchHtml+csdHtml)}<td class="r tn" style="color:${fairColor};font-weight:500">${fairCell}${modelCmp}${stretchCmp}</td><td class="r tn" style="color:var(--text2)">${lastTraded}</td><td class="r tn" style="color:var(--text2)">${matched}</td>${nevLayCell(b)}<td class="r" style="color:var(--text2);font-size:12px;line-height:1.5">${ocBookieLinesHtml(b)}</td><td class="r tn" style="font-weight:500">${b.odds.toFixed(2)}</td>${baCheckedCell(baCheckedIso(b,b.bk),baBkChangedNote(b,b.bk))}<td class="r">${evHtml}</td>${pl.watchTd}<td class="r" style="white-space:nowrap">${betLinkBtn(b.url,b.bk)}<button ${b.blOnly?'hidden ':''}onclick="logNormalEvBet(${i})" title="Log this bet" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;color:var(--text2);line-height:1"><i class="ti ti-plus"></i> Log</button> ${nevBlBtn(i,b)}<button onclick="copyOddscheckerLine(${i},this)" title="Copy bet" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;color:var(--text2);line-height:1"><i class="ti ti-copy"></i></button>${b.blOnly?'':kellyRowBtn(`oc-ev|${b.match}|${b.mkt}|${b.sel}|${b.bk}`,b.odds,b.fair)}${pl.btn('oc-ev',i)}</td>`;
     sb.appendChild(tr);
     if(b.rides){const dr=nevRidesRow(b,tr.children.length);if(dr)sb.appendChild(dr);}
   });
@@ -11522,19 +11530,22 @@ async function submitQuickBl(){
   } catch (e) { err('Network error logging the bet.'); btn.disabled = false; btn.textContent = 'Log bet'; }
 }
 function nevHideAtPassed(b){ const t=b&&b.hideAt?Date.parse(b.hideAt):NaN; return !isNaN(t)&&t<=Date.now(); }
+// Selection text repeats across fixtures, so the match is part of the bet's identity.
+function nevMatchKeyed(b){ return /^(yes|no)$|^(over|under) /i.test(String(b.sel||'')); }
 function mergeHorseDoubleDuplicates(bets){
   const groups=new Map();
   const out=[];
   for(const b of bets){
     const key = ((b.mkt==='Horse Double'||b.mkt==='Horse Win') && b.legKey) ? ('leg:'+b.mkt+'|'+b.legKey)
-      : (b.sel ? ('sel:'+b.mkt+'|'+b.sel) : null);
+      : (b.sel ? ('sel:'+b.mkt+'|'+(nevMatchKeyed(b)?b.match+'|':'')+b.sel) : null);
     if(!key){ out.push(b); continue; }
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(b);
   }
   groups.forEach(group=>{
     if(group.length===1){ out.push(group[0]); return; }
-    const best=group.slice().sort((x,y)=>(y.ev??-Infinity)-(x.ev??-Infinity))[0];
+    // match-keyed rows rank on price: a back & lay row's ev (locked %) isn't comparable with a straight row's
+    const best=group.slice().sort((x,y)=>nevMatchKeyed(x)?y.odds-x.odds:(y.ev??-Infinity)-(x.ev??-Infinity))[0];
     const allOdds=Object.assign({},best.allOdds||{});
     for(const b of group) if(b.bk&&typeof b.odds==='number') allOdds[b.bk]=b.odds;
     out.push(Object.assign({},best,{allOdds}));
