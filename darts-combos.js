@@ -25,8 +25,14 @@ const WIN_RE = /^(.+?) to win the match and (?:throw|hit) (\d+)\+ 180'?s?$/i;
 const POST_MIN_EV = 1.05;      // after correlation
 const FACTOR_RANGE = [0.6, 1.2];
 const B365_MAX_AGE_MIN = 200;  // far-off matches are re-read every 3h
+const WH_CACHE = path.join(__dirname, 'oc-scraper', 'data', 'wh_darts_boosts_cache.json');
 const SOURCES = [
   { table: 'sky_darts_props', book: 'Sky Bet', maxAgeMin: 200 },
+  // 2026-12-15: Betfred and William Hill word the same bet differently ("Perez 2+ 180's, Perez 1+ 100+ Checkout",
+  // "Ostlund 4 Or More 180s & Ostlund 1 Or More 100+ Checkouts"); parseBoost reads both. Betfred's kickoff is a
+  // UK-time string, so bet365's kickoff is kept rather than parsing it here.
+  { table: 'betfred_props', book: 'Betfred', maxAgeMin: 90, where: "sport = 'darts' AND market = 'Price Boosts'", noStart: true },
+  { file: WH_CACHE, book: 'William Hill', maxAgeMin: 30, noStart: true },
   { table: 'bfsb_darts_props', book: 'Betfair Sportsbook', maxAgeMin: 200 },
   { table: 'pp_darts_props', book: 'Paddy Power', maxAgeMin: 30 },
 ];
@@ -38,12 +44,18 @@ const money = x => Number(x).toFixed(2);
 
 const PLAYER_RE = /^(.+?) to (?:throw|hit) (\d+)\+ 180'?s? (?:&|and) (?:have |hit )?(\d+)\+ 100\+ checkouts?(?: in the match)?$/i;
 const MATCH_RE = /^(\d+)\+ 180'?s? (?:&|and) (\d+)\+ 100\+ checkouts?(?: in the match)?$/i;
+const NN = '(\\d+)(?:\\+| or more)';
+const PLAYER_ALT = new RegExp(`^(.+?) ${NN} 180'?s?\\s*(?:,|&|and)\\s*(.+?) ${NN} 100\\+ checkouts?(?: in the match)?$`, 'i');
+const MATCH_ALT = new RegExp(`^${NN} 180'?s?\\s*(?:,|&|and)\\s*${NN} 100\\+ checkouts?(?: in the match)?$`, 'i');
 function parseBoost(selection) {
   const s = String(selection || '').replace(/\s+/g, ' ').trim();
   let m = PLAYER_RE.exec(s);
   if (m) return { player: m[1].trim(), n: +m[2], m: +m[3] };
-  m = MATCH_RE.exec(s);
-  return m ? { player: null, n: +m[1], m: +m[2] } : null;
+  m = MATCH_RE.exec(s) || MATCH_ALT.exec(s);
+  if (m) return { player: null, n: +m[1], m: +m[2] };
+  m = PLAYER_ALT.exec(s);
+  // both legs must be the same player, never one player's 180s with another's checkouts
+  return m && surname(m[1]) === surname(m[3]) ? { player: m[1].trim(), n: +m[2], m: +m[4] } : null;
 }
 
 // ---- bet365 legs ----
@@ -111,9 +123,15 @@ function create(db) {
     image_url TEXT, posted_by TEXT, parsed TEXT
   )`);
 
-  const fresh = (table, minutes) => {
-    try { return db.prepare(`SELECT * FROM ${table} WHERE julianday(scraped_at) > julianday('now', ?)`).all(`-${minutes} minutes`); }
+  const fresh = (table, minutes, where) => {
+    try { return db.prepare(`SELECT * FROM ${table} WHERE julianday(scraped_at) > julianday('now', ?)${where ? ` AND ${where}` : ''}`).all(`-${minutes} minutes`); }
     catch (_) { return []; }
+  };
+  const freshFile = (file, minutes) => {
+    try {
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return Date.now() / 1000 - d.at < minutes * 60 ? (d.rows || []).map(r => ({ ...r, sport: 'darts' })) : [];
+    } catch (_) { return []; }
   };
 
   // "Win the match + N+ 180s" rows the BB scan has priced; bet365 is read off the staff screenshot.
@@ -209,7 +227,7 @@ function create(db) {
     }
     const out = new Map();
     for (const src of SOURCES) {
-      for (const r of fresh(src.table, src.maxAgeMin)) {
+      for (const r of (src.file ? freshFile(src.file, src.maxAgeMin) : fresh(src.table, src.maxAgeMin, src.where))) {
         const p = parseBoost(r.selection);
         if (!p) continue;
         const ek = eventKey(r.event), rows = b365.get(ek);
@@ -223,7 +241,7 @@ function create(db) {
             o180: a.odds, oCk: b.odds, indep: 1 / (a.p * b.p), books: [], kickoff: ukTime(rows[0].kickoff, now) };
           out.set(key, c);
         }
-        const start = Date.parse(r.kickoff);
+        const start = src.noStart ? 0 : Date.parse(r.kickoff);
         if (start) c.kickoff = start;
         c.books.push({ book: src.book, odds: r.odds, url: r.url });
       }
