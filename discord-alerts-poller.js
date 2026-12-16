@@ -262,6 +262,7 @@ const BUILDERS = {
         else if (num(b.modelFair)) notes.push(`model cross-check: ${num(b.modelFair)}`);
         if (b.source === 'wh' && b.whLine) notes.push(`fair = William Hill O/U ${b.whLine.line} (${num(b.whLine.over)}/${num(b.whLine.under)}), Shin de-vig`);
         if (b.sessionInfo) notes.push(b.sessionInfo);
+        else if (b.source === 'b365' && b.b365Line && b.b365Line.twoWay) notes.push(`fair = Bet365 ${b.b365Line.market} ${b.b365Line.rung} @ ${num(b.b365Line.odds)} vs ${b.b365Line.other} @ ${num(b.b365Line.otherOdds)}, power de-vig (no BFEX market)`);
         else if (b.source === 'b365' && b.b365Line) notes.push(`fair = Bet365 ${b.b365Line.player ? b.b365Line.player + ' ' : ''}${b.b365Line.market} ${b.b365Line.rung} @ ${num(b.b365Line.odds)}, power de-vig off 0/1+ (${num(b.b365Line.zero)}/${num(b.b365Line.one)})`);
         // Darts handicaps: the same bet dutched across correct scores at best book price.
         if (b.csDutch) notes.push(`CS dutch (bbp) ${num(b.csDutch.odds)}: ${b.csDutch.legs.map(l => `${l.sel} @ ${num(l.odds)} ${l.bk} ${Math.round(num(l.stakePct))}%`).join(', ')}`);
