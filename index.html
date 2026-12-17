@@ -13898,6 +13898,18 @@ let vhActiveGroup = null;
 
 function vhId(group, suffix) { return 'vh-' + VIPER_GROUPS[group].prefix + '-' + suffix; }
 function vhEl(group, suffix) { return document.getElementById(vhId(group, suffix)); }
+// Number of places paid. Stored as Places; older bets / screenshot terms ("1/4 1-2-3", "1/5 odds 4 places") are parsed.
+function viperPlacesFromTerms(t) {
+  t = String(t || '');
+  let m = t.match(/(\d+)\s*places?/i); if (m) return m[1];
+  m = t.match(/\b1\s*-\s*2(?:\s*-\s*(\d))?(?:\s*-\s*(\d))?/); if (m) return String(m[2] || m[1] || 2);
+  return '';
+}
+function viperPlaces(o) {
+  if (!o) return '';
+  const p = o.Places != null && o.Places !== '' ? o.Places : (o.places != null && o.places !== '' ? o.places : viperPlacesFromTerms(o.Terms || o.terms));
+  return p === '' ? '' : String(p);
+}
 function viperNumF(v) { const n = parseFloat(v); return isFinite(n) ? n : 0; }
 function viperMoney(v) { const n = viperNumF(v); return (n > 0 ? '+' : n < 0 ? '-' : '') + '£' + Math.abs(n).toFixed(2); }
 function viperPct(v) {
@@ -14660,13 +14672,14 @@ function viperSinglesTable(group, rows) {
       '<td class="r tn">' + viperPct(f['EV%']) + '</td>' +
       '<td class="r tn">£' + viperNumF(b.total_stake).toFixed(2) + '</td>' +
       '<td style="white-space:nowrap">' + escapeHtml(f.Terms || '—') + '</td>' +
+      '<td class="r tn">' + escapeHtml(viperPlaces(f) || '—') + '</td>' +
       '<td>' + viperOutcomeBadge(f.Outcome || (b.result === 'open' ? 'Open' : '')) + '</td>' +
       viperPlCell(group, b, plc, pl, 0) +
       '<td class="r">' + viperEditBtn(b.id) + '</td>' +
       '</tr>';
   }).join('');
   return '<div class="card"><div style="overflow-x:auto;max-height:560px;overflow-y:auto"><table class="dt" style="min-width:840px"><thead style="position:sticky;top:0;z-index:2;background:var(--surface)"><tr>' +
-    '<th style="min-width:150px">Horse</th><th>Bookie</th><th>Account ID</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th>Outcome</th><th class="r">' + (VIPER_RETURNS_MODE[group] ? 'Returns / P/L' : 'P/L') + '</th><th></th>' +
+    '<th style="min-width:150px">Horse</th><th>Bookie</th><th>Account ID</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th class="r">Places</th><th>Outcome</th><th class="r">' + (VIPER_RETURNS_MODE[group] ? 'Returns / P/L' : 'P/L') + '</th><th></th>' +
     '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
 }
 
@@ -14687,7 +14700,8 @@ function viperMultiTable(group, rows) {
       if (first) tr +=
         '<td class="r tn" rowspan="' + n + '" style="vertical-align:top">' + viperPct(f['SlipEV%']) + '</td>' +
         '<td class="r tn" rowspan="' + n + '" style="vertical-align:top">£' + viperNumF(b.total_stake).toFixed(2) + '</td>';
-      tr += '<td style="white-space:nowrap">' + escapeHtml(lg.Terms || lg.terms || '—') + '</td>';
+      tr += '<td style="white-space:nowrap">' + escapeHtml(lg.Terms || lg.terms || '—') + '</td>' +
+        '<td class="r tn">' + escapeHtml(viperPlaces(lg) || '—') + '</td>';
       if (first) tr +=
         '<td rowspan="' + n + '" style="vertical-align:top">' + viperOutcomeBadge(f.Outcome || (b.result === 'open' ? 'Open' : '')) + '</td>' +
         viperPlCell(group, b, plc, pl, n) +
@@ -14696,7 +14710,7 @@ function viperMultiTable(group, rows) {
     }).join('');
   }).join('');
   return '<div class="card"><div style="overflow-x:auto;max-height:560px;overflow-y:auto"><table class="dt" style="min-width:920px"><thead style="position:sticky;top:0;z-index:2;background:var(--surface)"><tr>' +
-    '<th>Race</th><th style="min-width:130px">Horse</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Slip EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th>Outcome</th><th class="r">' + (VIPER_RETURNS_MODE[group] ? 'Returns / P/L' : 'P/L') + '</th><th></th>' +
+    '<th>Race</th><th style="min-width:130px">Horse</th><th class="r">Odds</th><th class="r">EV%</th><th class="r">Slip EV%</th><th class="r">Total EW Stake</th><th>Terms</th><th class="r">Places</th><th>Outcome</th><th class="r">' + (VIPER_RETURNS_MODE[group] ? 'Returns / P/L' : 'P/L') + '</th><th></th>' +
     '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
 }
 
@@ -14833,7 +14847,7 @@ function viperHandleFiles(group, list) {
 
 // Manual entry: drops a blank bet into the same review/booking list the screenshots use, so
 // account matching, duplicate check and booking behave identically.
-function viperBlankLeg() { return { horse: '', race: '', raceDate: '', odds: '', evPct: '', terms: '', outcome: '' }; }
+function viperBlankLeg() { return { horse: '', race: '', raceDate: '', odds: '', evPct: '', terms: '', outcome: '', places: '' }; }
 function viperAddManual(group) {
   const body = vhEl(group, 'filebody');
   if (body && body.style.display === 'none') viperToggleFileBody(group);
@@ -14936,7 +14950,7 @@ async function viperAddImage(group, blob) {
           selections: (p.selections || []).map(s => ({
             horse: s.horse || '', race: s.race || '', raceDate: s.raceDate || '',
             odds: s.odds != null ? s.odds : '', evPct: s.evPct != null ? s.evPct : '',
-            terms: s.terms || '', outcome: s.outcome || '',
+            terms: s.terms || '', outcome: s.outcome || '', places: viperPlacesFromTerms(s.terms),
           })),
           warnings,
         };
@@ -14988,9 +15002,10 @@ function viperRenderBatch(group) {
             '<input type="number" placeholder="EV%" step="0.01" value="' + s.evPct + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'evPct\',this.value)">' +
             '<input type="text" placeholder="Terms" value="' + escapeHtml(s.terms) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'terms\',this.value)">' +
             '</div>';
-          if (bt.manual) legFields += '<div style="display:grid;grid-template-columns:1.4fr .9fr;gap:6px;margin-top:4px">' +
+          if (bt.manual) legFields += '<div style="display:grid;grid-template-columns:1.4fr .9fr .6fr;gap:6px;margin-top:4px">' +
             '<input type="text" placeholder="Race (e.g. 14:30 Ascot)" value="' + escapeHtml(s.race) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'race\',this.value)">' +
             '<input type="text" placeholder="Race date DD/MM/YY" value="' + escapeHtml(s.raceDate) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'raceDate\',this.value)">' +
+            '<input type="number" min="1" step="1" placeholder="Places" value="' + escapeHtml(String(s.places == null ? '' : s.places)) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'places\',this.value)">' +
             '</div>';
         });
         return '<div style="border-top:.5px solid var(--border);padding:10px 0 4px">' + warn +
@@ -15068,6 +15083,7 @@ function viperBuildPayload(group, bt) {
       Odds: viperNumF(s.odds) || null,
       'EV%': s.evPct === '' ? null : viperNumF(s.evPct),
       Terms: (s.terms || '').trim(),
+      Places: s.places === '' || s.places == null ? null : viperNumF(s.places),
     });
     raceDate = viperParseDate(s.raceDate);
   } else {
@@ -15076,7 +15092,7 @@ function viperBuildPayload(group, bt) {
     fields.legs = bt.selections.map(s => ({
       Race: (s.race || '').trim(), RaceDate: (s.raceDate || '').trim(), Horse: (s.horse || '').trim(),
       Odds: viperNumF(s.odds) || null, 'EV%': s.evPct === '' ? null : viperNumF(s.evPct),
-      Terms: (s.terms || '').trim(), Outcome: s.outcome || '',
+      Terms: (s.terms || '').trim(), Places: s.places === '' || s.places == null ? null : viperNumF(s.places), Outcome: s.outcome || '',
     }));
     raceDate = viperParseDate((bt.selections[0] || {}).raceDate);
   }
