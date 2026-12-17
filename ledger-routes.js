@@ -2460,7 +2460,7 @@ router.delete('/bets/:id', (req, res) => {
 // other result (Lost/Void/Placed) or an each-way type, P/L is deliberately left alone —
 // those formulas depend on result type and bet type in ways that would risk moving real
 // money incorrectly if guessed generically. Use the Settle/Override modal for those.
-const FIELD_EDIT_EACH_WAY_TYPES = ['Dogs + Horses', 'Dogs + Horses (VA)', 'BB Horse', 'BB Golf', 'BB - RTP'];
+const FIELD_EDIT_EACH_WAY_TYPES = ['Dogs + Horses', 'Dogs + Horses (VA)', 'BB Horse', 'BB Golf', 'BB - RTP', 'Viper Horse', 'Viper Horse (VA)'];
 router.patch('/bets/:id/field', (req, res) => {
   const doEdit = db.transaction((betId, key, value) => {
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);

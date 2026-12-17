@@ -14624,6 +14624,70 @@ function viperRenderTab(group) {
   wrap.innerHTML = banner + (slip === 'Single' ? viperSinglesTable(group, rows) : viperMultiTable(group, rows));
 }
 
+// ── Click-to-edit cells ──
+// span.vh-ed carries data-id (bet id), data-leg (-1 = bet level), data-k (field key), data-t (text|num|stake).
+function viperEd(b, leg, key, type, display, raw) {
+  const v = raw == null ? '' : raw;
+  return '<span class="vh-ed" title="Click to edit" data-id="' + b.id + '" data-leg="' + leg + '" data-k="' + escapeHtml(key) + '" data-t="' + type + '" data-v="' + escapeHtml(String(v)) + '" onclick="viperCellEdit(this)" style="cursor:text;border-bottom:1px dotted var(--border)">' + display + '</span>';
+}
+function viperCellEdit(el) {
+  if (el.querySelector('input')) return;
+  const type = el.dataset.t, old = el.dataset.v;
+  const inp = document.createElement('input');
+  inp.type = type === 'text' ? 'text' : 'number';
+  if (type !== 'text') inp.step = type === 'stake' ? '0.01' : 'any';
+  inp.value = old;
+  inp.style.cssText = 'width:' + (type === 'text' ? '130px' : '72px') + ';font-size:12px;padding:2px 4px';
+  const shown = el.innerHTML;
+  el.innerHTML = ''; el.appendChild(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const val = inp.value.trim();
+    if (!save || val === old) { el.innerHTML = shown; return; }
+    el.innerHTML = '<span style="color:var(--text3)">saving…</span>';
+    const err = await viperSaveCell(+el.dataset.id, +el.dataset.leg, el.dataset.k, type, val);
+    if (err) { alert(err); el.innerHTML = shown; }
+  };
+  inp.onkeydown = e => { if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); };
+  inp.onblur = () => finish(true);
+}
+async function viperPatch(path, body) {
+  const d = await ledgerApi(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return d && d.ok ? null : ((d && d.error) || 'Failed to save');
+}
+async function viperSaveCell(id, leg, key, type, val) {
+  const hit = viperFindBet(id); if (!hit) return 'Bet not found — refresh the page.';
+  const { group, bet } = hit, f = bet.fields || {};
+  try {
+    let err = null;
+    if (type === 'stake') {
+      const n = parseFloat(val);
+      if (!(n > 0)) return 'Stake must be greater than 0.';
+      err = await viperPatch('bets/' + id + '/stake', { stake: n });
+    } else {
+      let v = val;
+      if (type === 'num') { v = val === '' ? null : parseFloat(val); if (val !== '' && !isFinite(v)) return 'Enter a number.'; }
+      if (leg >= 0) {
+        const legs = JSON.parse(JSON.stringify(f.legs || []));
+        const lg = legs[leg]; if (!lg) return 'Leg not found.';
+        const alt = { Horse: 'horse', Race: 'race', Odds: 'odds', 'EV%': 'evPct', Terms: 'terms', Places: 'places' }[key];
+        lg[(!(key in lg) && alt && (alt in lg)) ? alt : key] = v;
+        err = await viperPatch('bets/' + id + '/field', { key: 'legs', value: legs });
+      } else {
+        err = await viperPatch('bets/' + id + '/field', { key, value: v });
+        // EV £ follows the bet's EV% x stake
+        if (!err && (key === 'EV%' || key === 'SlipEV%')) {
+          err = await viperPatch('bets/' + id + '/field', { key: 'EV', value: +(viperNumF(bet.total_stake) * viperNumF(v) / 100).toFixed(2) });
+        }
+      }
+    }
+    if (err) return err;
+    openViperSection(group);
+    return null;
+  } catch (e) { return 'Network error — try again.'; }
+}
+
 function viperEditBtn(id) {
   return '<button onclick="viperEditBet(' + id + ')" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:3px 8px;font-size:11px;color:var(--text2);cursor:pointer;font-family:inherit">Edit</button>';
 }
@@ -14665,14 +14729,14 @@ function viperSinglesTable(group, rows) {
     const sub = [f.RaceDate || (formatLedgerDate ? formatLedgerDate(b.date) : String(b.date || '').slice(0, 10)), f.Race].filter(Boolean).join(' · ');
     const pl = viperNumF(b.pl), plc = pl > 0 ? 'var(--green)' : pl < 0 ? 'var(--red)' : 'var(--text2)';
     return '<tr>' +
-      '<td><div style="font-weight:500">' + escapeHtml(f.Horse || '—') + '</div><div style="font-size:11px;color:var(--text3)">' + escapeHtml(sub) + '</div></td>' +
-      '<td>' + escapeHtml(f.Bookie || '—') + '</td>' +
+      '<td><div style="font-weight:500">' + viperEd(b, -1, 'Horse', 'text', escapeHtml(f.Horse || '—'), f.Horse) + '</div><div style="font-size:11px;color:var(--text3)">' + escapeHtml(sub) + '</div></td>' +
+      '<td>' + viperEd(b, -1, 'Bookie', 'text', escapeHtml(f.Bookie || '—'), f.Bookie) + '</td>' +
       '<td>' + escapeHtml(f.AccountCode || b.account_code || '—') + '</td>' +
-      '<td class="r tn">' + (f.Odds ? viperNumF(f.Odds).toFixed(2) : '—') + '</td>' +
-      '<td class="r tn">' + viperPct(f['EV%']) + '</td>' +
-      '<td class="r tn">£' + viperNumF(b.total_stake).toFixed(2) + '</td>' +
-      '<td style="white-space:nowrap">' + escapeHtml(f.Terms || '—') + '</td>' +
-      '<td class="r tn">' + escapeHtml(viperPlaces(f) || '—') + '</td>' +
+      '<td class="r tn">' + viperEd(b, -1, 'Odds', 'num', f.Odds ? viperNumF(f.Odds).toFixed(2) : '—', f.Odds) + '</td>' +
+      '<td class="r tn">' + viperEd(b, -1, 'EV%', 'num', viperPct(f['EV%']), f['EV%']) + '</td>' +
+      '<td class="r tn">' + viperEd(b, -1, 'stake', 'stake', '£' + viperNumF(b.total_stake).toFixed(2), b.total_stake) + '</td>' +
+      '<td style="white-space:nowrap">' + viperEd(b, -1, 'Terms', 'text', escapeHtml(f.Terms || '—'), f.Terms) + '</td>' +
+      '<td class="r tn">' + viperEd(b, -1, 'Places', 'num', escapeHtml(viperPlaces(f) || '—'), viperPlaces(f)) + '</td>' +
       '<td>' + viperOutcomeBadge(f.Outcome || (b.result === 'open' ? 'Open' : '')) + '</td>' +
       viperPlCell(group, b, plc, pl, 0) +
       '<td class="r">' + viperEditBtn(b.id) + '</td>' +
@@ -14693,15 +14757,15 @@ function viperMultiTable(group, rows) {
       const race = [lg.RaceDate || lg.raceDate, lg.Race || lg.race].filter(Boolean).join(' ');
       const first = i === 0;
       let tr = '<tr style="' + (first ? 'border-top:2px solid var(--border)' : '') + '">' +
-        '<td style="font-size:12px;color:var(--text2);white-space:nowrap">' + escapeHtml(race || '—') + '</td>' +
-        '<td style="font-weight:500">' + escapeHtml(lg.Horse || lg.horse || '—') + '</td>' +
-        '<td class="r tn">' + ((lg.Odds || lg.odds) ? viperNumF(lg.Odds || lg.odds).toFixed(2) : '—') + '</td>' +
-        '<td class="r tn">' + viperPct(lg['EV%'] != null ? lg['EV%'] : lg.evPct) + '</td>';
+        '<td style="font-size:12px;color:var(--text2);white-space:nowrap">' + viperEd(b, i, 'Race', 'text', escapeHtml(race || '—'), lg.Race || lg.race) + '</td>' +
+        '<td style="font-weight:500">' + viperEd(b, i, 'Horse', 'text', escapeHtml(lg.Horse || lg.horse || '—'), lg.Horse || lg.horse) + '</td>' +
+        '<td class="r tn">' + viperEd(b, i, 'Odds', 'num', (lg.Odds || lg.odds) ? viperNumF(lg.Odds || lg.odds).toFixed(2) : '—', lg.Odds || lg.odds) + '</td>' +
+        '<td class="r tn">' + viperEd(b, i, 'EV%', 'num', viperPct(lg['EV%'] != null ? lg['EV%'] : lg.evPct), lg['EV%'] != null ? lg['EV%'] : lg.evPct) + '</td>';
       if (first) tr +=
-        '<td class="r tn" rowspan="' + n + '" style="vertical-align:top">' + viperPct(f['SlipEV%']) + '</td>' +
-        '<td class="r tn" rowspan="' + n + '" style="vertical-align:top">£' + viperNumF(b.total_stake).toFixed(2) + '</td>';
-      tr += '<td style="white-space:nowrap">' + escapeHtml(lg.Terms || lg.terms || '—') + '</td>' +
-        '<td class="r tn">' + escapeHtml(viperPlaces(lg) || '—') + '</td>';
+        '<td class="r tn" rowspan="' + n + '" style="vertical-align:top">' + viperEd(b, -1, 'SlipEV%', 'num', viperPct(f['SlipEV%']), f['SlipEV%']) + '</td>' +
+        '<td class="r tn" rowspan="' + n + '" style="vertical-align:top">' + viperEd(b, -1, 'stake', 'stake', '£' + viperNumF(b.total_stake).toFixed(2), b.total_stake) + '</td>';
+      tr += '<td style="white-space:nowrap">' + viperEd(b, i, 'Terms', 'text', escapeHtml(lg.Terms || lg.terms || '—'), lg.Terms || lg.terms) + '</td>' +
+        '<td class="r tn">' + viperEd(b, i, 'Places', 'num', escapeHtml(viperPlaces(lg) || '—'), viperPlaces(lg)) + '</td>';
       if (first) tr +=
         '<td rowspan="' + n + '" style="vertical-align:top">' + viperOutcomeBadge(f.Outcome || (b.result === 'open' ? 'Open' : '')) + '</td>' +
         viperPlCell(group, b, plc, pl, n) +
