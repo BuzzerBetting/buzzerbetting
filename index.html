@@ -14778,7 +14778,8 @@ function viperRenderFileCard(group) {
     '<div class="card card-pad" style="margin-bottom:18px">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
     '<div class="sec-title" style="margin:0;font-size:15px"><i class="ti ti-camera"></i> File settled Viper screenshots</div>' +
-    '<button class="add-btn" onclick="viperToggleFileBody(\'' + group + '\')" id="vh-' + px + '-filetoggle">Open</button>' +
+    '<div style="display:flex;gap:8px"><button class="add-btn" onclick="viperAddManual(\'' + group + '\')"><i class="ti ti-plus"></i> Add bet manually</button>' +
+    '<button class="add-btn" onclick="viperToggleFileBody(\'' + group + '\')" id="vh-' + px + '-filetoggle">Open</button></div>' +
     '</div>' +
     '<div id="vh-' + px + '-filebody" style="display:none">' +
     '<div style="font-size:12.5px;color:var(--text3);margin:8px 0 12px">Paste screenshots of <b>settled</b> Viper bets — singles list rows or multiple slips, one or many per image. Each bet\'s account is read from its <b>Notes</b> value; ' + (VIPER_RETURNS_MODE[group] ? 'everything incl. the outcome is read off the slip, but <b>returns are left blank</b> — fill them in from the bookie once booked.' : 'the P/L shown on the slip is what hits the balance.') + '</div>' +
@@ -14828,6 +14829,42 @@ function viperHandleDrop(group, e) {
 }
 function viperHandleFiles(group, list) {
   for (const f of Array.from(list || [])) if (f.type && f.type.indexOf('image') === 0) viperAddImage(group, f);
+}
+
+// Manual entry: drops a blank bet into the same review/booking list the screenshots use, so
+// account matching, duplicate check and booking behave identically.
+function viperBlankLeg() { return { horse: '', race: '', raceDate: '', odds: '', evPct: '', terms: '', outcome: '' }; }
+function viperAddManual(group) {
+  const body = vhEl(group, 'filebody');
+  if (body && body.style.display === 'none') viperToggleFileBody(group);
+  const now = new Date();
+  const today = String(now.getDate()).padStart(2, '0') + '/' + String(now.getMonth() + 1).padStart(2, '0') + '/' + String(now.getFullYear()).slice(2);
+  const id = 'vh' + (++vhSeq);
+  const leg = viperBlankLeg(); leg.raceDate = today;
+  vhBatch[group].unshift({
+    id, status: 'done', manual: true, dataUrl: null, error: null,
+    bets: [{
+      key: id + '_0', booked: false, submitError: null, manual: true,
+      slip: 'Single', bookie: '', accountCode: '', accountId: '', totalStake: '', pl: '',
+      outcome: '', slipEvPct: '', potentialReturn: '', selections: [leg], warnings: [],
+    }],
+  });
+  viperRenderBatch(group);
+}
+// Changing the slip type on a manual bet resizes its legs (Single 1, Double 2, Treble 3, 4-Fold 4).
+function viperSetSlip(group, key, slip) {
+  for (const entry of vhBatch[group]) {
+    const bt = entry.bets.find(b => b.key === key);
+    if (!bt) continue;
+    bt.slip = slip;
+    if (bt.manual) {
+      const n = Math.max(1, VIPER_SLIPS.indexOf(slip) + 1);
+      const date = (bt.selections[0] || {}).raceDate || '';
+      while (bt.selections.length < n) { const l = viperBlankLeg(); l.raceDate = date; bt.selections.push(l); }
+      bt.selections.length = n;
+    }
+    return;
+  }
 }
 
 async function viperAddImage(group, blob) {
@@ -14914,7 +14951,7 @@ function viperRenderBatch(group) {
   });
 
   list.innerHTML = vhBatch[group].map(entry => {
-    const thumb = entry.dataUrl ? '<img src="' + entry.dataUrl + '" style="width:72px;height:auto;border-radius:6px;border:.5px solid var(--border);flex-shrink:0">' : '<div style="width:72px;height:72px;border-radius:6px;border:.5px solid var(--border);flex-shrink:0"></div>';
+    const thumb = entry.manual ? '<div style="width:72px;height:72px;border-radius:6px;border:.5px solid var(--border);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--text3);text-align:center">Manual</div>' : entry.dataUrl ? '<img src="' + entry.dataUrl + '" style="width:72px;height:auto;border-radius:6px;border:.5px solid var(--border);flex-shrink:0">' : '<div style="width:72px;height:72px;border-radius:6px;border:.5px solid var(--border);flex-shrink:0"></div>';
     let inner;
     if (entry.status === 'parsing') inner = '<div style="color:var(--text2);font-size:13px"><i class="ti ti-loader"></i> Reading screenshot…</div>';
     else if (entry.status === 'error') inner = '<div style="color:var(--red);font-size:12.5px">' + escapeHtml(entry.error || 'Could not read.') + '</div><button class="add-btn" style="margin-top:6px;font-size:12px" onclick="viperRemoveEntry(\'' + group + '\',\'' + entry.id + '\')">Remove</button>';
@@ -14933,10 +14970,14 @@ function viperRenderBatch(group) {
             '<input type="number" placeholder="EV%" step="0.01" value="' + s.evPct + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'evPct\',this.value)">' +
             '<input type="text" placeholder="Terms" value="' + escapeHtml(s.terms) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'terms\',this.value)">' +
             '</div>';
+          if (bt.manual) legFields += '<div style="display:grid;grid-template-columns:1.4fr .9fr;gap:6px;margin-top:4px">' +
+            '<input type="text" placeholder="Race (e.g. 14:30 Ascot)" value="' + escapeHtml(s.race) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'race\',this.value)">' +
+            '<input type="text" placeholder="Race date DD/MM/YY" value="' + escapeHtml(s.raceDate) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'sel\',' + si + ',\'raceDate\',this.value)">' +
+            '</div>';
         });
         return '<div style="border-top:.5px solid var(--border);padding:10px 0 4px">' + warn +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
-          '<div><label class="lbl">Type</label><select onchange="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'slip\',this.value);viperRenderBatch(\'' + group + '\')">' + VIPER_SLIPS.map(o => '<option' + (bt.slip === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
+          '<div><label class="lbl">Type</label><select onchange="viperSetSlip(\'' + group + '\',\'' + k + '\',this.value);viperRenderBatch(\'' + group + '\')">' + VIPER_SLIPS.map(o => '<option' + (bt.slip === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
           '<div><label class="lbl">Bookie</label><input type="text" value="' + escapeHtml(bt.bookie) + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'bookie\',this.value)"></div>' +
           '<div style="grid-column:1/3"><label class="lbl">Account' + (bt.accountCode ? ' — screenshot: ' + escapeHtml(bt.accountCode + (bt.bookie ? ' @ ' + bt.bookie : '')) + (bt.accountId ? '' : ' — not matched, pick below') : '') + '</label><select onchange="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'accountId\',this.value)">' + acctOpts(bt.accountId) + '</select></div>' +
           '<div><label class="lbl">Total EW stake £</label><input type="number" step="0.01" value="' + bt.totalStake + '" oninput="viperField(\'' + group + '\',\'' + k + '\',\'top\',null,\'totalStake\',this.value)"></div>' +
@@ -14947,6 +14988,7 @@ function viperRenderBatch(group) {
           (isDup
             ? '<div style="margin-top:8px;color:var(--red);font-size:12px;font-weight:600"><i class="ti ti-ban"></i> Duplicate — ' + escapeHtml(viperDupLabel(bt)) + ' is already recorded. This bet won\'t be booked.</div>'
             : '<button class="add-btn" style="margin-top:8px;background:var(--brand);color:#fff;border-color:var(--brand);font-size:12px" onclick="viperBookOne(\'' + group + '\',\'' + entry.id + '\',\'' + k + '\')">Book this bet</button>') +
+          (bt.manual ? ' <button class="add-btn" style="margin-top:8px;font-size:12px" onclick="viperRemoveEntry(\'' + group + '\',\'' + entry.id + '\')">Remove</button>' : '') +
           err + '</div>';
       }).join('');
     }
