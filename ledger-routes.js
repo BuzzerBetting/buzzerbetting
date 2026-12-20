@@ -481,7 +481,7 @@ router.post('/accounts', (req, res) => {
     const idError = validateAccountId(account_id, bookie);
     if (idError) return res.status(409).json({ ok: false, error: idError });
     const stmt = db.prepare(
-      `INSERT INTO accounts (account_id, profile, bookie, account_name, label, status, note, balance, starting_balance) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO accounts (account_id, profile, bookie, account_name, label, status, note, balance, starting_balance, balance_checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
     );
     const info = stmt.run(account_id, profile, bookie, account_name, label, status, note, balance, parseFloat(balance) || 0);
     const account = db.prepare(`SELECT * FROM accounts WHERE id = ?`).get(info.lastInsertRowid);
@@ -512,7 +512,7 @@ router.post('/accounts/publish', (req, res) => {
       try {
         const startBal = parseFloat(balance) || 0;
         const info = db.prepare(
-          `INSERT INTO accounts (account_id, profile, bookie, status, balance, starting_balance) VALUES (?, ?, ?, 'good', ?, ?)`
+          `INSERT INTO accounts (account_id, profile, bookie, status, balance, starting_balance, balance_checked) VALUES (?, ?, ?, 'good', ?, ?, 1)`
         ).run(account_id, bank, bookie, startBal, startBal);
         results.push({ ok: true, account_id, bookie, id: info.lastInsertRowid });
       } catch (err) {
