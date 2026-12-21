@@ -4914,7 +4914,7 @@ router.get('/backlay-bets', async (req, res) => {
       const maxStake = qual.reduce((t, lv) => t + lv.size * (lv.lay - c) / odds, 0);   // back stake the qualifying lays can fully hedge
       const nx = levels[1] ? { lay: levels[1].lay, size: Math.round(levels[1].size * 100) / 100, lock: Math.round(levels[1].lock * 100) / 100, ok: levels[1].lock >= minLock } : null;
       const row = Object.assign({}, b, { blLay: lay, blLaySize: Math.round(size * 100) / 100, blLockPct: Math.round(profit100 * 100) / 100,
-        blNext: nx, blQualLiquidity: Math.round(qualLiquidity * 100) / 100,
+        blNext: nx, blLevels: levels.slice(0, 3).map(lv => ({ lay: lv.lay, size: Math.round(lv.size * 100) / 100, lock: Math.round(lv.lock * 100) / 100, ok: lv.lock >= minLock })), blQualLiquidity: Math.round(qualLiquidity * 100) / 100,
         blLayStake100: Math.round(layStake100 * 100) / 100, blMaxStake: Math.round(maxStake * 100) / 100,
         blAlsoNormal: !(b.legs[0].blArb), blKey: k });
       const id = [b.match, b.mkt, b.sel].map(x => String(x || '').toLowerCase()).join('|') + '|' + k;
