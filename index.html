@@ -1191,6 +1191,11 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <div id="bet-entry-casino-extra-section" style="display:none;margin-top:14px">
         <div style="margin-bottom:14px"><label class="lbl">Balance rows for this offer</label><input type="number" id="bef-casino-rows" min="1" max="31" step="1" value="1" style="max-width:120px">
           <div style="font-size:11.5px;color:var(--text3);margin-top:4px">1 for a normal offer. For free spins credited over several days enter how many (50 FS on 4 days = 4): each row has its own start/finish balances and the offer's P/L adds them all up. More can be added later with Add Row.</div></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;max-width:360px">
+          <div><label class="lbl">Reward date (optional)</label><input type="date" id="bef-casino-reward-date"></div>
+          <div><label class="lbl">Available for (days)</label><input type="number" id="bef-casino-reward-days" min="1" max="365" step="1" placeholder="e.g. 7"></div>
+          <div style="grid-column:1/3;font-size:11.5px;color:var(--text3)">If the reward is credited on a later day, set that day: a To Do reminder appears for Buzzer and Assistant on it, showing how many days it stays available. It sits under Upcoming until then.</div>
+        </div>
         <div class="lbl" style="margin-bottom:8px">Additional accounts on this offer (up to 4) — same Bookie, Offer and EV, results filled in later</div>
         <div id="bet-entry-casino-extra-accounts"></div>
         <button class="add-btn" id="bet-entry-casino-extra-add-btn" onclick="addCasinoExtraAccountRow()"><i class="ti ti-plus"></i> Add account</button>
@@ -2404,9 +2409,15 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     <div id="todo-problems-list">Loading…</div>
   </div>
 
-  <div class="card card-pad">
+  <div class="card card-pad" style="margin-bottom:16px">
     <div class="sec-title" style="margin:0 0 4px;font-size:15px">Open</div>
     <div id="todo-open-list">Loading…</div>
+  </div>
+
+  <div class="card card-pad" id="todo-upcoming-card">
+    <div class="sec-title" style="margin:0 0 4px;font-size:15px">Upcoming</div>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:12px">Casino rewards that become claimable on a future date. They move to Open (and ping the bell) on the day.</div>
+    <div id="todo-upcoming-list">Loading…</div>
   </div>
 </div>
 
@@ -4574,14 +4585,46 @@ async function refreshTodoPage() {
   const isAdmin = CURRENT_USER_ROLE === 'admin';
   if (isAdmin) renderTodoProblems();
   renderTodoOpen();
+  renderTodoUpcoming();
 }
 
+// Reward reminders carry due_date + available_days: show when it is claimable and how long is left.
+function todoYmdFmt(ymd) { return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); }
+function todoDaysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 86400000); }
+function todoRewardLine(r, today) {
+  if (!r.due_date) return '';
+  const days = r.available_days || 0;
+  const last = days > 0 ? new Date(new Date(r.due_date + 'T12:00:00Z').getTime() + (days - 1) * 86400000).toISOString().slice(0, 10) : null;
+  if (r.due_date > today) {
+    const n = todoDaysBetween(today, r.due_date);
+    return '<div style="font-size:12.5px;color:var(--text2);margin-top:4px">Credited <b>' + todoYmdFmt(r.due_date) + '</b> (in ' + n + ' day' + (n === 1 ? '' : 's') + ')' + (days > 0 ? ' · available <b>' + days + ' day' + (days === 1 ? '' : 's') + '</b> (last day ' + todoYmdFmt(last) + ')' : '') + '</div>';
+  }
+  const left = last ? todoDaysBetween(today, last) : null;
+  const txt = left == null ? 'Credited ' + todoYmdFmt(r.due_date) : left < 0 ? 'Expired ' + todoYmdFmt(last) : left === 0 ? 'LAST DAY — expires tonight' : left + ' day' + (left === 1 ? '' : 's') + ' left (last day ' + todoYmdFmt(last) + ')';
+  const col = left != null && left <= 1 ? 'var(--red)' : 'var(--green)';
+  return '<div style="font-size:12.5px;margin-top:4px;color:' + col + ';font-weight:600">Reward available now' + (days > 0 ? ' · ' + days + ' day' + (days === 1 ? '' : 's') + ' to use it' : '') + ' — ' + txt + '</div>';
+}
+async function renderTodoUpcoming() {
+  const el = document.getElementById('todo-upcoming-list');
+  if (!el) return;
+  try {
+    const d = await ledgerApi('todos?status=upcoming');
+    const rows = (d.ok && d.todos) ? d.todos : [];
+    if (!rows.length) { el.innerHTML = '<div style="color:var(--text3);font-size:13px">Nothing coming up.</div>'; return; }
+    const isAdmin = CURRENT_USER_ROLE === 'admin';
+    el.innerHTML = rows.map(r => '<div style="padding:10px 0;border-bottom:0.5px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:12px">' +
+      '<div style="flex:1"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span style="font-size:10px;font-weight:600;text-transform:uppercase;color:var(--blue);border:0.5px solid var(--blue);border-radius:4px;padding:1px 6px">' + (r.kind === 'reward' ? 'Reward' : 'Scheduled') + '</span></div>' +
+      '<div style="font-size:14px">' + escapeHtml(r.note) + '</div>' + todoRewardLine(r, d.today) + '</div>' +
+      (isAdmin ? '<div style="flex-shrink:0"><button class="add-btn" onclick="deleteTodo(' + r.id + ')" style="color:var(--red);border-color:var(--red)">Cancel</button></div>' : '') + '</div>').join('');
+  } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load.</div>'; }
+}
 async function renderTodoOpen() {
   const el = document.getElementById('todo-open-list');
   const isAdmin = CURRENT_USER_ROLE === 'admin';
   try {
     const d = await ledgerApi('todos?status=open');
     const rows = (d.ok && d.todos) ? d.todos : [];
+    const todayYmd = d.today || new Date().toISOString().slice(0, 10);
     if (!rows.length) { el.innerHTML = '<div style="color:var(--text3);font-size:13px">Nothing open.</div>'; return; }
     const urgencyLabel = { asap: 'ASAP', today: 'Today', week: 'This week', whenever: 'Whenever' };
     const urgencyColor = { asap: 'var(--red)', today: 'var(--amber)', week: 'var(--blue)', whenever: 'var(--text3)' };
@@ -4591,7 +4634,7 @@ async function renderTodoOpen() {
           <span style="font-size:10px;font-weight:600;text-transform:uppercase;color:${urgencyColor[r.urgency]};border:0.5px solid ${urgencyColor[r.urgency]};border-radius:4px;padding:1px 6px">${urgencyLabel[r.urgency]}</span>
           <span style="font-size:11px;color:var(--text3)">${formatLedgerDate(r.created_at)}</span>
         </div>
-        <div style="font-size:14px">${escapeHtml(r.note)}</div>
+        <div style="font-size:14px">${escapeHtml(r.note)}</div>${todoRewardLine(r, todayYmd)}
       </div>
       ${!isAdmin ? `<div style="display:flex;gap:6px;flex-shrink:0">
         <button class="add-btn" onclick="completeTodo(${r.id})" style="color:var(--green);border-color:var(--green)"><i class="ti ti-check"></i> Done</button>
@@ -4880,7 +4923,7 @@ function selectBetType(type, label) {
   document.getElementById('bet-entry-total-wrap').style.display = (cfg.layout === 'balance' && !cfg.hasStake) ? 'none' : 'block';
   document.getElementById('bet-entry-casino-extra-section').style.display = cfg.casinoExtraAccounts ? 'block' : 'none';
   document.getElementById('bet-entry-casino-extra-accounts').innerHTML = '';
-  { const rb = document.getElementById('bef-casino-rows'); if (rb) rb.value = 1; }
+  { const rb = document.getElementById('bef-casino-rows'); if (rb) rb.value = 1; const rd = document.getElementById('bef-casino-reward-date'); if (rd) rd.value = ''; const rn = document.getElementById('bef-casino-reward-days'); if (rn) rn.value = ''; }
   casinoExtraAccountId = 0;
 
   const fieldsWrap = document.getElementById('bet-entry-fields');
@@ -5798,6 +5841,8 @@ async function submitBetEntry() {
   if (cfg.casinoExtraAccounts) {
     CASINO_BALANCE_KEYS.forEach(k => { if (!(k in fields)) fields[k] = null; });
     const casinoRowsN = Math.max(1, Math.min(31, parseInt((document.getElementById('bef-casino-rows') || {}).value, 10) || 1));
+    { const rdate = (document.getElementById('bef-casino-reward-date') || {}).value; const rdays = parseInt((document.getElementById('bef-casino-reward-days') || {}).value, 10) || 0;
+      if (rdate) { fields['Reward Date'] = rdate; if (rdays > 0) fields['Reward Days'] = rdays; } }
     if (casinoRowsN > 1) {
       fields['Rows'] = casinoRowsN;
       fields['Extra Rows'] = Array.from({ length: casinoRowsN - 1 }, () => Object.fromEntries(CASINO_BALANCE_KEYS.map(k => [k, null])));
@@ -9635,7 +9680,7 @@ async function fetchBtDetailPage() {
     // position it originally occupied — every other column stays exactly where discovery
     // put it.
     if (btDetailType === 'Casino' || btDetailType === 'Casino (Personal)') {
-      fieldKeys = fieldKeys.filter(k => k !== 'Rows' && k !== 'Extra Rows');
+      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days'].includes(k));
       const presentOrdered = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered.length) {
         const firstIdx = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
@@ -9759,7 +9804,7 @@ function renderBtDetailTable(bets) {
       }).join('')}
       <td class="r" style="color:${(b.pl||0)>=0?'var(--green)':'var(--red)'}">${(b.pl||0)>=0?'+':'-'}£${Math.abs(b.pl||0).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
       <td style="white-space:nowrap;display:flex;gap:6px">
-        ${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, '${b.result}', fetchBtDetailPage)" title="Add another balance row to this offer (e.g. the next day's free spins)">Add Row</button>` : ''}
+        ${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, '${b.result}', fetchBtDetailPage)" title="Add another balance row to this offer (e.g. the next day's free spins)">Add Row</button>${casinoRewardBtn(b, 'fetchBtDetailPage')}` : ''}
         ${isBackLay ? `<button class="add-btn" onclick="openBtSettleBackLayModal(${b.id}, fetchBtDetailPage)">${b.result==='open'?'Settle':'Override'}</button>`
           : BET_TYPE_CONFIG[b.bet_type]?.winningsBasedPL ? `<button class="add-btn" onclick="deleteBetDirect(${b.id}, fetchBtDetailPage)" style="color:var(--red);border-color:var(--red)">Delete</button>` : `<button class="add-btn" onclick="openBtSettleModal(${b.id}, '${b.result}', ${b.pl||0}, fetchBtDetailPage, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${b.bet_type.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})">${b.result==='open'?'Settle':'Override'}</button>`}
         ${b.result==='open' && isBackLay ? `<button class="add-btn" onclick="openBtAddAccountBackLayModal(${b.id})">Add account</button>` : ''}
@@ -10379,6 +10424,26 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
     return '<tr style="background:var(--surface2)">' + '<td></td>'.repeat(leadBlank) + cells + (trailBlank === 1 ? '<td></td>' : plTd) + '<td></td>' + '</tr>';
   }).join('');
 }
+function casinoRewardBtn(b, refreshName) {
+  const rd = b.fields && b.fields['Reward Date'];
+  const label = rd ? 'Reward ' + new Date(rd + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + (b.fields['Reward Days'] ? ' · ' + b.fields['Reward Days'] + 'd' : '') : 'Reward';
+  return '<button class="add-btn" onclick="casinoSetReward(' + b.id + ", '" + (rd || '') + "', " + (b.fields['Reward Days'] || 0) + ', ' + refreshName + ')" title="Set the date this offer reward is credited and how long it stays available. A To Do reminder is created for Buzzer and Assistant.">' + label + '</button>';
+}
+async function casinoSetReward(betId, curDate, curDays, refreshFn) {
+  const date = prompt('Reward date (YYYY-MM-DD) — the day it is credited. Leave blank to remove the reminder:', curDate || '');
+  if (date === null) return;
+  let days = 0;
+  if (date.trim()) {
+    const dv = prompt('How many days is it available once credited? (blank = no limit)', curDays || '');
+    if (dv === null) return;
+    days = parseInt(dv, 10) || 0;
+  }
+  try {
+    const d = await ledgerApi('bets/' + betId + '/reward', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: date.trim(), days }) });
+    if (!d.ok) { alert(d.error || 'Could not save the reward date'); return; }
+    if (refreshFn) refreshFn();
+  } catch (e) { alert('Network error — please try again.'); }
+}
 async function casinoAddRow(betId, result, refreshFn) {
   if (result !== 'open' && !confirm('This offer is settled. Adding a row reopens it (its P/L comes off the account) until the new row is filled in. Continue?')) return;
   try {
@@ -10637,7 +10702,7 @@ async function loadBtOpenTable() {
     let fieldKeys = [];
     bets.forEach(b => { Object.keys(b.fields||{}).forEach(k => { if (!fieldKeys.includes(k)) fieldKeys.push(k); }); });
     if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') {
-      fieldKeys = fieldKeys.filter(k => k !== 'Rows' && k !== 'Extra Rows');
+      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days'].includes(k));
       const presentOrdered2 = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered2.length) {
         const firstIdx2 = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
@@ -10679,7 +10744,7 @@ async function loadBtOpenTable() {
           return `<td${colClass(k)}><span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="editBetFieldGeneric(${b.id}, '${k.replace(/'/g,"\\'")}', '${String(promptVal).replace(/\\/g,'\\\\').replace(/'/g,"\\'")}', loadBtOpenTabs)" title="Click to amend">${cellContent || '<i class="ti ti-plus" style="color:var(--text3)"></i>'}</span></td>`;
         }).join('')}
         <td><button class="add-btn" onclick="${btOpenState.betType === 'Back & Lay' ? `openBtSettleBackLayModal(${b.id}, loadBtOpenTabs)` : `openBtSettleModal(${b.id}, 'open', null, loadBtOpenTabs, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${btOpenState.betType.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})`}">Settle</button></td>
-        <td>${grosvenorExtraLegBtn(b.id, btOpenState.betType, b.fields, 'loadBtOpenTabs')}${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, 'open', loadBtOpenTabs)" title="Add another balance row to this offer">Add Row</button>` : ''}</td>
+        <td>${grosvenorExtraLegBtn(b.id, btOpenState.betType, b.fields, 'loadBtOpenTabs')}${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, 'open', loadBtOpenTabs)" title="Add another balance row to this offer">Add Row</button>${casinoRewardBtn(b, 'loadBtOpenTabs')}` : ''}</td>
       </tr>`;
       if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') html += casinoSubRowsHtml(b, fieldKeys, 2, 'loadBtOpenTabs', 1);
     });

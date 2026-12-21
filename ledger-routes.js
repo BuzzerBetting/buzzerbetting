@@ -1507,6 +1507,10 @@ router.post('/bets', (req, res) => {
     const betId = placeBet(bet_type, date || new Date().toISOString(), fields || {}, legs.map(l => ({ account_id: l.account_id, stake: parseFloat(l.stake) })), typeof autoSettlePl === 'number' ? autoSettlePl : undefined);
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
     const betLegs = db.prepare(`SELECT * FROM bet_legs WHERE bet_id = ?`).all(betId);
+    try {
+      const rf = fields || {};
+      if (isCasinoType(bet_type) && validYmd(rf['Reward Date'])) setRewardTodo(betId, rf, rf['Reward Date'], parseInt(rf['Reward Days'], 10) || 0, req.username);
+    } catch (e) { console.error('reward reminder not created:', e.message); }
     res.json({ ok: true, bet: { ...bet, fields: JSON.parse(bet.fields), legs: betLegs } });
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
@@ -2647,6 +2651,24 @@ router.patch('/bets/:id/casino-balance', (req, res) => {
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 
+// POST /api/ledger/bets/:id/reward — body { date: 'YYYY-MM-DD' | '', days }. Sets (or clears) a Casino offer's reward date and its To Do reminder.
+router.post('/bets/:id/reward', (req, res) => {
+  try {
+    const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(req.params.id);
+    if (!bet) return res.status(404).json({ ok: false, error: 'Bet not found' });
+    if (!isCasinoType(bet.bet_type)) return res.status(400).json({ ok: false, error: 'Only Casino offers have a reward date' });
+    const date = String((req.body || {}).date || '').trim();
+    const days = parseInt((req.body || {}).days, 10) || 0;
+    if (date && !validYmd(date)) return res.status(400).json({ ok: false, error: 'date must be YYYY-MM-DD' });
+    const fields = JSON.parse(bet.fields);
+    if (date) { fields['Reward Date'] = date; if (days > 0) fields['Reward Days'] = days; else delete fields['Reward Days']; }
+    else { delete fields['Reward Date']; delete fields['Reward Days']; }
+    db.prepare(`UPDATE bets SET fields = ? WHERE id = ?`).run(JSON.stringify(fields), bet.id);
+    setRewardTodo(bet.id, fields, date, days, req.username);
+    res.json({ ok: true });
+  } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
 // POST /api/ledger/bets/:id/casino-add-row — one more balance row on a Casino offer (e.g. the next day's free spins).
 // A settled offer is reopened until the new row is filled in.
 router.post('/bets/:id/casino-add-row', (req, res) => {
@@ -3060,14 +3082,50 @@ router.post('/debt-transactions', (req, res) => {
 
 // ================== ASSISTANT TO-DO ==================
 
-// GET /api/ledger/todos?status=open|completed|problem (optional — omit for everything)
+// ---- Casino offer reward reminders (2026-12-21, user) ----
+// A Casino offer can carry a Reward Date (+ days it stays available). That makes a dated To Do: it sits in
+// "Upcoming" until its day, then shows in Open and pings the bell once (audience 'staff' = Assistant AND Buzzer).
+const ukToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+const addDaysYmd = (ymd, n) => { const t = new Date(ymd + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const fmtYmd = ymd => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+function releaseDueTodos() {
+  try {
+    const due = db.prepare(`SELECT * FROM todos WHERE kind = 'reward' AND notified = 0 AND status = 'open' AND due_date <= ?`).all(ukToday());
+    for (const t of due) {
+      pushNotification('todo', 'staff', 'Casino reward available', t.note);
+      db.prepare(`UPDATE todos SET notified = 1 WHERE id = ?`).run(t.id);
+    }
+  } catch (e) { /* non-fatal */ }
+}
+setInterval(releaseDueTodos, 5 * 60 * 1000).unref();
+// (Re)creates the reminder for one Casino bet; an empty date just removes it.
+function setRewardTodo(betId, fields, date, days, createdBy) {
+  db.prepare(`DELETE FROM todos WHERE kind = 'reward' AND bet_id = ? AND status = 'open'`).run(betId);
+  if (!date) return null;
+  const leg = db.prepare(`SELECT a.account_id AS code, a.bookie FROM bet_legs l JOIN accounts a ON a.id = l.account_id WHERE l.bet_id = ? LIMIT 1`).get(betId) || {};
+  const last = days > 0 ? addDaysYmd(date, days - 1) : null;
+  const note = `${leg.bookie || fields.Bookie || 'Casino'} ${leg.code || ''} — ${fields.Offer || 'casino offer'}: reward credited ${fmtYmd(date)}` +
+    (days > 0 ? `, available ${days} day${days === 1 ? '' : 's'} (last day ${fmtYmd(last)})` : '');
+  const info = db.prepare(`INSERT INTO todos (note, urgency, created_by, due_date, available_days, bet_id, kind) VALUES (?, 'today', ?, ?, ?, ?, 'reward')`)
+    .run(note.replace(/\s+—/, ' —'), createdBy || null, date, days > 0 ? days : null, betId);
+  releaseDueTodos();
+  return info.lastInsertRowid;
+}
+const validYmd = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(new Date(s + 'T12:00:00Z'));
+
+// GET /api/ledger/todos?status=open|completed|problem|upcoming (optional — omit for everything)
+// open = not dated, or dated and due; upcoming = open but dated in the future (soonest first).
 router.get('/todos', (req, res) => {
   try {
+    releaseDueTodos();
     const { status } = req.query;
-    const rows = status
-      ? db.prepare(`SELECT * FROM todos WHERE status = ? ORDER BY created_at DESC`).all(status)
-      : db.prepare(`SELECT * FROM todos ORDER BY created_at DESC LIMIT 500`).all();
-    res.json({ ok: true, todos: rows });
+    const today = ukToday();
+    let rows;
+    if (status === 'upcoming') rows = db.prepare(`SELECT * FROM todos WHERE status = 'open' AND due_date > ? ORDER BY due_date ASC, id ASC`).all(today);
+    else if (status === 'open') rows = db.prepare(`SELECT * FROM todos WHERE status = 'open' AND (due_date IS NULL OR due_date <= ?) ORDER BY created_at DESC`).all(today);
+    else if (status) rows = db.prepare(`SELECT * FROM todos WHERE status = ? ORDER BY created_at DESC`).all(status);
+    else rows = db.prepare(`SELECT * FROM todos ORDER BY created_at DESC LIMIT 500`).all();
+    res.json({ ok: true, todos: rows, today });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
 
@@ -3138,6 +3196,7 @@ function pushNotification(type, audience, title, body) {
 //   others -> all only
 router.get('/notifications', (req, res) => {
   try {
+    releaseDueTodos();
     db.prepare(`DELETE FROM notifications WHERE created_at < datetime('now', '-24 hours')`).run();
     db.prepare(`DELETE FROM lineup_notify_state WHERE notified_at < datetime('now', '-24 hours')`).run();
     const audiences = req.userRole === 'admin' ? ['all', 'admin', 'staff']
