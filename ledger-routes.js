@@ -4841,7 +4841,10 @@ async function fetchBfexBooks(legs) {
     if (!b || !rn) { books[l.key] = null; continue; }
     const back = (rn.ex && rn.ex.availableToBack || [])[0], lay = (rn.ex && rn.ex.availableToLay || [])[0];
     books[l.key] = { status: b.status, inplay: !!b.inplay, runnerStatus: rn.status,
-      back: back ? back.price : null, backSize: back ? back.size : null, lay: lay ? lay.price : null, laySize: lay ? lay.size : null };
+      back: back ? back.price : null, backSize: back ? back.size : null, lay: lay ? lay.price : null, laySize: lay ? lay.size : null,
+      // up to 3 best levels each side (EX_BEST_OFFERS depth), for the Back & Lay tab's liquidity-within-the-price check
+      layL: ((rn.ex && rn.ex.availableToLay) || []).slice(0, 3).map(x => ({ price: x.price, size: x.size })),
+      backL: ((rn.ex && rn.ex.availableToBack) || []).slice(0, 3).map(x => ({ price: x.price, size: x.size })) };
   }
   BFEX_BOOK_CACHE.set(ck, { at: Date.now(), books });
   if (BFEX_BOOK_CACHE.size > 200) BFEX_BOOK_CACHE.delete(BFEX_BOOK_CACHE.keys().next().value);
@@ -4888,19 +4891,30 @@ router.get('/backlay-bets', async (req, res) => {
       const k = keyOf(b.legs[0]);
       const bk = books[k];
       if (!bk || bk.inplay || bk.status !== 'OPEN' || bk.runnerStatus !== 'ACTIVE') continue;
-      let lay = bk.lay, size = bk.laySize;
+      // Ladder of lay levels (best first). Inverse legs (side:'no') turn each back level into a lay level.
+      let levels;
       if (b.legs[0].side === 'no') {
-        const p = Number(bk.back);
-        if (!(p > 1.01)) continue;
-        lay = +(p / (p - 1)).toFixed(3); size = bk.backSize > 0 ? bk.backSize * (p - 1) : null;
+        const bl = (bk.backL && bk.backL.length) ? bk.backL : (bk.back ? [{ price: bk.back, size: bk.backSize }] : []);
+        levels = bl.filter(x => x.price > 1.01 && x.size > 0).map(x => ({ lay: +(x.price / (x.price - 1)).toFixed(3), size: x.size * (x.price - 1) }));
+      } else {
+        const ll = (bk.layL && bk.layL.length) ? bk.layL : (bk.lay ? [{ price: bk.lay, size: bk.laySize }] : []);
+        levels = ll.filter(x => x.price > 1 && x.size > 0).map(x => ({ lay: x.price, size: x.size }));
       }
-      if (!(lay > 1) || !(size >= minLay)) continue;
       const odds = Number(b.odds);
+      const lockAt = lay => (100 * odds / (lay - c)) * (1 - c) - 100;
+      levels.forEach(lv => { lv.lock = lockAt(lv.lay); });
+      // 2026-12-21 (user): stays posted while the TOTAL liquidity at lay prices still locking minLock% is at least minLay,
+      // not just the single best level (an £8 level at 1.98 with more just above used to drop the row).
+      const qual = levels.filter(lv => lv.lock >= minLock);
+      if (!qual.length || levels[0].lock < minLock) continue;
+      const qualLiquidity = qual.reduce((t, lv) => t + lv.size, 0);
+      if (!(qualLiquidity >= minLay)) continue;
+      const lay = levels[0].lay, size = levels[0].size, profit100 = levels[0].lock;
       const layStake100 = 100 * odds / (lay - c);
-      const profit100 = layStake100 * (1 - c) - 100;
-      if (!(profit100 >= minLock)) continue;
-      const maxStake = size * (lay - c) / odds;   // back stake the best lay can fully hedge
+      const maxStake = qual.reduce((t, lv) => t + lv.size * (lv.lay - c) / odds, 0);   // back stake the qualifying lays can fully hedge
+      const nx = levels[1] ? { lay: levels[1].lay, size: Math.round(levels[1].size * 100) / 100, lock: Math.round(levels[1].lock * 100) / 100, ok: levels[1].lock >= minLock } : null;
       const row = Object.assign({}, b, { blLay: lay, blLaySize: Math.round(size * 100) / 100, blLockPct: Math.round(profit100 * 100) / 100,
+        blNext: nx, blQualLiquidity: Math.round(qualLiquidity * 100) / 100,
         blLayStake100: Math.round(layStake100 * 100) / 100, blMaxStake: Math.round(maxStake * 100) / 100,
         blAlsoNormal: !(b.legs[0].blArb), blKey: k });
       const id = [b.match, b.mkt, b.sel].map(x => String(x || '').toLowerCase()).join('|') + '|' + k;
