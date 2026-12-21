@@ -10415,7 +10415,7 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
     r = r || {};
     const row = i + 1;
     const cells = fieldKeys.map(k => {
-      if (k === 'Bookie') return '<td style="color:var(--text3);font-size:12px">↳ Row ' + (row + 1) + '</td>';
+      if (k === 'Bookie') return '<td style="color:var(--text3);font-size:12px;white-space:nowrap">↳ Row ' + (row + 1) + ' ' + casinoRowRewardBtn(b.id, r, row, refreshName) + '</td>';
       if (!CASINO_BALANCE_KEYS.includes(k)) return '<td></td>';
       const v = r[k];
       const blank = v === undefined || v === null;
@@ -10466,19 +10466,26 @@ async function renderCasinoHandedOver(elId, type) {
         const rows = [f].concat(extra);
         const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
         const rewardLn = f['Reward Date'] ? todoRewardLine({ due_date: f['Reward Date'], available_days: f['Reward Days'] || 0 }, today) : '';
-        return '<div style="padding:12px 0;border-top:0.5px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><b>' + escapeHtml(b.bookie) + ' ' + escapeHtml(b.account) + '</b> — ' + escapeHtml(f.Offer || '') + rewardLn + '</div><div style="display:flex;gap:6px"><button class="add-btn" onclick="casinoAddRow(' + b.id + ", 'open', refreshCasinoHandover)\">Add Row</button>" + casinoRewardBtn2(b, 'refreshCasinoHandover') + '</div></div>' +
-          '<table style="margin-top:8px;font-size:13px"><thead><tr><th>Row</th><th class="r">Wager start</th><th class="r">Wager finish</th><th class="r">Bonus start</th><th class="r">Bonus finish</th></tr></thead><tbody>' +
-          rows.map((r, i) => '<tr><td>' + (i + 1) + '</td>' + CASINO_BALANCE_KEYS.map(k => cell(b.id, i, r, k)).join('') + '</tr>').join('') + '</tbody></table></div>';
+        return '<div style="padding:12px 0;border-top:0.5px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><b>' + escapeHtml(b.bookie) + ' ' + escapeHtml(b.account) + '</b> — ' + escapeHtml(f.Offer || '') + rewardLn + '</div><div style="display:flex;gap:6px"><button class="add-btn" onclick="casinoAddRow(' + b.id + ", 'open', refreshCasinoHandover)\">Add Row</button>" + '</div></div>' +
+          '<table style="margin-top:8px;font-size:13px"><thead><tr><th>Row</th><th class="r">Wager start</th><th class="r">Wager finish</th><th class="r">Bonus start</th><th class="r">Bonus finish</th><th>Reward</th></tr></thead><tbody>' +
+          rows.map((r, i) => '<tr><td>' + (i + 1) + '</td>' + CASINO_BALANCE_KEYS.map(k => cell(b.id, i, r, k)).join('') + '<td>' + casinoRowRewardBtn(b.id, r, i, 'refreshCasinoHandover') + '</td></tr>').join('') + '</tbody></table></div>';
       }).join('') + '</div>';
   } catch (e) { el.style.display = 'none'; }
 }
+function casinoRowRewardBtn(betId, r, row, refreshName) {
+  const rd = r && r['Reward Date'];
+  const label = rd ? 'Reward ' + new Date(rd + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + (r['Reward Days'] ? ' · ' + r['Reward Days'] + 'd' : '') : 'Reward';
+  return '<button class="add-btn" style="padding:2px 8px;font-size:11.5px" onclick="casinoSetReward(' + betId + ", '" + (rd || '') + "', " + ((r && r['Reward Days']) || 0) + ', ' + refreshName + ', ' + row + ')" title="Set when ROW ' + (row + 1) + ' is credited and how long it stays available (creates a To Do reminder)">' + label + '</button>';
+}
 function casinoRewardBtn2(b, refreshName) {
   const rd = b.fields && b.fields['Reward Date'];
-  const label = rd ? 'Reward ' + new Date(rd + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + (b.fields['Reward Days'] ? ' · ' + b.fields['Reward Days'] + 'd' : '') : 'Reward';
-  return '<button class="add-btn" onclick="casinoSetReward(' + b.id + ", '" + (rd || '') + "', " + (b.fields['Reward Days'] || 0) + ', ' + refreshName + ')" title="Set the date this offer reward is credited and how long it stays available. A To Do reminder is created for Buzzer and Assistant.">' + label + '</button>';
+  const multi = Array.isArray(b.fields && b.fields['Extra Rows']) && b.fields['Extra Rows'].length > 0;
+  const label = rd ? 'Reward' + (multi ? ' R1 ' : ' ') + new Date(rd + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + (b.fields['Reward Days'] ? ' · ' + b.fields['Reward Days'] + 'd' : '') : (multi ? 'Reward R1' : 'Reward');
+  return '<button class="add-btn" onclick="casinoSetReward(' + b.id + ", '" + (rd || '') + "', " + (b.fields['Reward Days'] || 0) + ', ' + refreshName + ', 0)" title="Set the date this offer reward is credited and how long it stays available. A To Do reminder is created for Buzzer and Assistant.">' + label + '</button>';
 }
-async function casinoSetReward(betId, curDate, curDays, refreshFn) {
-  const date = prompt('Reward date (YYYY-MM-DD) — the day it is credited. Leave blank to remove the reminder:', curDate || '');
+async function casinoSetReward(betId, curDate, curDays, refreshFn, row) {
+  row = row || 0;
+  const date = prompt('Reward date for ' + (row ? 'ROW ' + (row + 1) : 'this offer (row 1)') + ' (YYYY-MM-DD) — the day it is credited. Leave blank to remove the reminder:', curDate || '');
   if (date === null) return;
   let days = 0;
   if (date.trim()) {
@@ -10487,7 +10494,7 @@ async function casinoSetReward(betId, curDate, curDays, refreshFn) {
     days = parseInt(dv, 10) || 0;
   }
   try {
-    const d = await ledgerApi('bets/' + betId + '/reward', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: date.trim(), days }) });
+    const d = await ledgerApi('bets/' + betId + '/reward', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: date.trim(), days, row }) });
     if (!d.ok) { alert(d.error || 'Could not save the reward date'); return; }
     if (refreshFn) refreshFn();
   } catch (e) { alert('Network error — please try again.'); }

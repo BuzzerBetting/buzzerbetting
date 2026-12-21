@@ -542,7 +542,7 @@ CREATE INDEX IF NOT EXISTS idx_pen_taker_overrides_match ON pen_taker_overrides(
 // only creates a brand new table, it never adds columns to one that's already there.
 try { db.exec(`ALTER TABLE withdrawals ADD COLUMN reversed_at TEXT`); } catch (e) { /* already exists */ }
 // 2026-12-21: dated To Do reminders (Casino offer rewards). due_date = UK day it becomes eligible; available_days = how long it stays claimable.
-for (const col of ['due_date TEXT', 'available_days INTEGER', 'bet_id INTEGER', 'kind TEXT', 'notified INTEGER NOT NULL DEFAULT 0']) {
+for (const col of ['reward_row INTEGER', 'due_date TEXT', 'available_days INTEGER', 'bet_id INTEGER', 'kind TEXT', 'notified INTEGER NOT NULL DEFAULT 0']) {
   try { db.exec(`ALTER TABLE todos ADD COLUMN ${col}`); } catch (e) { /* already exists */ }
 }
 // Free-text note on a withdrawal, written from the pending list (2026-12-13).

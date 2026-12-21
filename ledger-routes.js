@@ -2696,10 +2696,17 @@ router.post('/bets/:id/reward', (req, res) => {
     const days = parseInt((req.body || {}).days, 10) || 0;
     if (date && !validYmd(date)) return res.status(400).json({ ok: false, error: 'date must be YYYY-MM-DD' });
     const fields = JSON.parse(bet.fields);
-    if (date) { fields['Reward Date'] = date; if (days > 0) fields['Reward Days'] = days; else delete fields['Reward Days']; }
-    else { delete fields['Reward Date']; delete fields['Reward Days']; }
+    const row = parseInt((req.body || {}).row, 10) || 0;
+    let target = fields;
+    if (row > 0) {
+      const extra = Array.isArray(fields['Extra Rows']) ? fields['Extra Rows'] : [];
+      if (row > extra.length) return res.status(400).json({ ok: false, error: 'That row does not exist' });
+      target = extra[row - 1] = extra[row - 1] || {};
+    }
+    if (date) { target['Reward Date'] = date; if (days > 0) target['Reward Days'] = days; else delete target['Reward Days']; }
+    else { delete target['Reward Date']; delete target['Reward Days']; }
     db.prepare(`UPDATE bets SET fields = ? WHERE id = ?`).run(JSON.stringify(fields), bet.id);
-    setRewardTodo(bet.id, fields, date, days, req.username);
+    setRewardTodo(bet.id, fields, date, days, req.username, row);
     res.json({ ok: true });
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
@@ -3135,15 +3142,17 @@ function releaseDueTodos() {
 }
 setInterval(releaseDueTodos, 5 * 60 * 1000).unref();
 // (Re)creates the reminder for one Casino bet; an empty date just removes it.
-function setRewardTodo(betId, fields, date, days, createdBy) {
-  db.prepare(`DELETE FROM todos WHERE kind = 'reward' AND bet_id = ? AND status = 'open'`).run(betId);
+function setRewardTodo(betId, fields, date, days, createdBy, row) {
+  row = row || 0; // 0 = the offer's first row, 1+ = Extra Rows[row-1]; each row has its own reminder
+  db.prepare(`DELETE FROM todos WHERE kind = 'reward' AND bet_id = ? AND status = 'open' AND COALESCE(reward_row, 0) = ?`).run(betId, row);
   if (!date) return null;
   const leg = db.prepare(`SELECT a.account_id AS code, a.bookie FROM bet_legs l JOIN accounts a ON a.id = l.account_id WHERE l.bet_id = ? LIMIT 1`).get(betId) || {};
   const last = days > 0 ? addDaysYmd(date, days - 1) : null;
-  const note = `${leg.bookie || fields.Bookie || 'Casino'} ${leg.code || ''} — ${fields.Offer || 'casino offer'}: reward credited ${fmtYmd(date)}` +
+  const nRows = (Array.isArray(fields['Extra Rows']) ? fields['Extra Rows'].length : 0) + 1;
+  const note = `${leg.bookie || fields.Bookie || 'Casino'} ${leg.code || ''} — ${fields.Offer || 'casino offer'}${nRows > 1 ? ' ROW ' + (row + 1) : ''}: reward credited ${fmtYmd(date)}` +
     (days > 0 ? `, available ${days} day${days === 1 ? '' : 's'} (last day ${fmtYmd(last)})` : '');
-  const info = db.prepare(`INSERT INTO todos (note, urgency, created_by, due_date, available_days, bet_id, kind) VALUES (?, 'today', ?, ?, ?, ?, 'reward')`)
-    .run(note.replace(/\s+—/, ' —'), createdBy || null, date, days > 0 ? days : null, betId);
+  const info = db.prepare(`INSERT INTO todos (note, urgency, created_by, due_date, available_days, bet_id, kind, reward_row) VALUES (?, 'today', ?, ?, ?, ?, 'reward', ?)`)
+    .run(note.replace(/\s+—/, ' —'), createdBy || null, date, days > 0 ? days : null, betId, row);
   releaseDueTodos();
   return info.lastInsertRowid;
 }
