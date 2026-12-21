@@ -10471,7 +10471,7 @@ async function casinoSetFinished(betId, on, refreshFn) {
 }
 // Copy offer (2026-12-21): same offer name, bookie, EV, note, row count and reward dates; balances blank; pick the new account.
 function casinoCopyBtn(b, refreshName) {
-  return '<button class="add-btn" onclick="casinoCopyOffer(' + b.id + ', ' + refreshName + ')" title="Copy this offer (name, bookie, EV, note, rows, reward dates) onto another account"><i class="ti ti-copy"></i></button>';
+  return '<button class="add-btn" onclick="casinoCopyOffer(' + b.id + ', ' + refreshName + ')" title="Copy this offer (name, bookie, EV, note, rows, reward dates) onto another account"><i class="ti ti-copy"></i> Copy offer</button>';
 }
 async function casinoCopyOffer(betId, refreshFn) {
   const src = CASINO_BET_REG[betId];
