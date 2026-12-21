@@ -754,7 +754,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <button class="add-btn" id="bt-addacc-bl-role-lay" onclick="setBtAddAccountBackLayRole('lay')" style="flex:1">Exchange (lay)</button>
     </div>
     <label class="lbl">Bookmaker</label>
-    <input type="text" id="bt-addacc-bl-bookie" placeholder="e.g. Betfair Exchange" oninput="filterBtAddAccountBackLayAccounts()" style="margin-bottom:14px">
+    <select id="bt-addacc-bl-bookie" onchange="filterBtAddAccountBackLayAccounts()" style="margin-bottom:14px"><option value="">All bookmakers…</option></select>
     <label class="lbl">Account</label>
     <select id="bt-addacc-bl-account" style="margin-bottom:14px"></select>
     <label class="lbl">Stake £</label>
@@ -1135,7 +1135,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <button class="add-btn" id="bet-entry-backlay-add-back-btn" onclick="addBackLayLeg('back')"><i class="ti ti-plus"></i> Add bookie account</button>
       <div id="bet-entry-backlay-free-bet-note" style="display:none;margin-top:6px;font-size:11.5px;color:var(--text3)">Every bookie account above is treated as a free bet — no stake is deducted at placement, and none is returned on a win (winnings only).</div>
 
-      <div style="margin-top:20px;margin-bottom:14px"><label class="lbl">Exchange site</label><input type="text" id="bef-backlay-exchange" autocomplete="off" oninput="refreshBackLayAccountDropdowns()"></div>
+      <div style="margin-top:20px;margin-bottom:14px"><label class="lbl">Exchange site</label><select id="bef-backlay-exchange" onchange="refreshBackLayAccountDropdowns()"><option value="">Select exchange…</option></select></div>
 
       <div class="lbl" style="margin-bottom:10px">Exchange accounts &amp; lay stakes</div>
       <div id="bet-entry-backlay-lay-legs"></div>
@@ -4884,7 +4884,7 @@ function selectBetType(type, label) {
   let html = '';
 
   if (cfg.event) html += `<div><label class="lbl">Event</label><input type="text" id="bef-Event"></div>`;
-  if (cfg.bookie) html += `<div style="position:relative"><label class="lbl">Bookie</label><input type="text" id="bef-Book" value="${cfg.bookieDefault||''}" autocomplete="off" oninput="refreshLegAccountDropdowns();refreshCasinoAccountDropdowns();refreshBackLayAccountDropdowns();showBookieSuggestions(this)" onblur="setTimeout(hideBookieSuggestions,150)" onfocus="showBookieSuggestions(this)"><div id="bef-book-suggestions" style="display:none;position:absolute;top:100%;left:0;right:0;background:var(--surface);border:0.5px solid var(--border);border-radius:var(--radius);box-shadow:0 4px 14px rgba(0,0,0,0.12);z-index:50;max-height:190px;overflow-y:auto;margin-top:4px"></div></div>`;
+  if (cfg.bookie) html += `<div><label class="lbl">Bookie</label><select id="bef-Book" onchange="refreshLegAccountDropdowns();refreshCasinoAccountDropdowns();refreshBackLayAccountDropdowns()">${bookieOptionsHtml(cfg.bookieDefault||'', 'Select bookie…')}</select></div>`;
 
   if (cfg.layout === 'paste') {
     PASTE_SPECS[cfg.pasteSpec].columns.forEach(c => {
@@ -4899,6 +4899,7 @@ function selectBetType(type, label) {
     (cfg.fields||[]).forEach(f => { html += fieldInputHtml(f); });
   }
   fieldsWrap.innerHTML = html;
+  if (cfg.bookie) fillBookieSelect('bef-Book');
 
   // ---- Odds / EV / profit display, driven by oddsMode ----
   const computedWrap = document.getElementById('bet-entry-computed');
@@ -5041,6 +5042,37 @@ function ocBookieShort(code) {
   return OC_BOOKIE_SHORT[c] || OC_BOOKIE_SHORT[c.toUpperCase()] || ocBookieName(code);
 }
 
+// Bookie dropdowns (2026-12-21, user: replace typing a bookie with the dropdown the B&L box has).
+function ledgerBookieList(){
+  return [...new Set((LEDGER_ACCOUNTS || []).map(a => String(a.bookie || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+function bookieOptionsHtml(cur, placeholder, list){
+  const arr = (list || ledgerBookieList()).slice();
+  const raw = String(cur || '').trim();
+  const m = raw ? normalizeBookieInput(raw) : null;
+  let sel = m || '';
+  if (raw && !m && !arr.includes(raw)) { arr.unshift(raw); sel = raw; }
+  return '<option value="">' + escapeHtml(placeholder || 'Select bookie…') + '</option>' + arr.map(b => '<option value="' + escapeHtml(b) + '"' + (b === sel ? ' selected' : '') + '>' + escapeHtml(b) + '</option>').join('');
+}
+// Repopulate a bookie <select> from the ledger accounts, keeping what is picked.
+async function fillBookieSelect(id, placeholder){
+  const el = document.getElementById(id);
+  if (!el) return;
+  await ensureLedgerAccounts();
+  const el2 = document.getElementById(id);
+  if (el2) el2.innerHTML = bookieOptionsHtml(el2.value, placeholder);
+}
+// Programmatic fills (Log bet, parsed slips) arrive as OC display names; map them onto an option.
+function setElVal(el, v){
+  if (!el) return;
+  v = (v == null ? '' : v);
+  if (el.tagName === 'SELECT' && (el.id === 'bef-Book' || el.id === 'bef-backlay-exchange')) {
+    const m = normalizeBookieInput(String(v));
+    const val = m || String(v);
+    if (val && ![...el.options].some(o => o.value === val)) el.add(new Option(val, val));
+    el.value = val;
+  } else el.value = v;
+}
 function normalizeBookieInput(raw) {
   if (!raw || !raw.trim()) return null;
   const cleaned = raw.trim().toLowerCase();
@@ -5201,7 +5233,7 @@ let betEntryBackLayId = 0;
 
 function resetBackLaySection() {
   document.getElementById('bef-backlay-desc').value = '';
-  document.getElementById('bef-backlay-exchange').value = '';
+  fillBookieSelect('bef-backlay-exchange', 'Select exchange…');
   document.getElementById('bef-backlay-free-bet').checked = false;
   document.getElementById('bet-entry-backlay-free-bet-note').style.display = 'none';
   document.getElementById('bet-entry-backlay-back-legs').innerHTML = '';
@@ -9818,6 +9850,7 @@ async function openBtAddAccountModal(betId, currentOdds, fairs, isEachWay, booki
     btAddAccState.allAccounts = (d.ok && d.accounts) ? d.accounts : [];
     const books = [...new Set(btAddAccState.allAccounts.map(a => (a.bookie || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     document.getElementById('bt-addacc-bookie-list').innerHTML = books.map(b => `<option value="${escapeHtml(b)}"></option>`).join('');
+    document.querySelectorAll('#bt-addacc-rows select[id^="bt-addacc-bookie-"]').forEach(sl => { sl.innerHTML = bookieOptionsHtml(sl.value, 'Select bookmaker…', books); });
     document.querySelectorAll('#bt-addacc-rows [data-row]').forEach(el => filterBtAddAccountAccounts(Number(el.dataset.row)));
   } catch (e) {
     document.querySelectorAll('#bt-addacc-rows select').forEach(s => { s.innerHTML = '<option value="">Could not load accounts</option>'; });
@@ -9831,6 +9864,9 @@ function btSortAccountsForPicker(list) {
   return list.slice().sort((a, b) => cmp(a.bookie, b.bookie) || cmp(a.account_id || a.profile, b.account_id || b.profile));
 }
 
+function btAddAccBooks() {
+  return [...new Set(((btAddAccState && btAddAccState.allAccounts) || []).map(a => (a.bookie || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
 function btAddAccRowHtml(i, bookie) {
   return `<div data-row="${i}" style="border:.5px solid var(--border);border-radius:var(--radius);padding:12px;margin-bottom:12px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -9838,7 +9874,7 @@ function btAddAccRowHtml(i, bookie) {
       ${i > 0 ? `<button class="add-btn" onclick="removeBtAddAccountRow(${i})" title="Remove this account" style="padding:2px 8px"><i class="ti ti-trash"></i></button>` : ''}
     </div>
     <label class="lbl">Bookmaker</label>
-    <input type="text" id="bt-addacc-bookie-${i}" list="bt-addacc-bookie-list" autocomplete="off" value="${escapeHtml(bookie || '')}" placeholder="e.g. Betfred" oninput="filterBtAddAccountAccounts(${i})" style="margin-bottom:10px">
+    <select id="bt-addacc-bookie-${i}" onchange="filterBtAddAccountAccounts(${i})" style="margin-bottom:10px">${bookieOptionsHtml(bookie, 'Select bookmaker…', btAddAccBooks())}</select>
     <label class="lbl">Account</label>
     <select id="bt-addacc-account-${i}" style="margin-bottom:10px"><option value="">Loading…</option></select>
     <div style="display:flex;gap:8px">
@@ -9945,7 +9981,7 @@ let btAddAccBlState = null; // { betId, role, allAccounts }
 async function openBtAddAccountBackLayModal(betId) {
   btAddAccBlState = { betId, role: 'back', allAccounts: [] };
   document.getElementById('bt-addacc-bl-msg').innerHTML = '';
-  document.getElementById('bt-addacc-bl-bookie').value = '';
+  document.getElementById('bt-addacc-bl-bookie').innerHTML = bookieOptionsHtml('', 'All bookmakers…', []);
   document.getElementById('bt-addacc-bl-stake').value = '';
   document.getElementById('bt-addacc-bl-odds').value = '';
   document.getElementById('bt-addacc-bl-commission').value = '';
@@ -9955,6 +9991,7 @@ async function openBtAddAccountBackLayModal(betId) {
   try {
     const d = await ledgerApi('accounts?excludeClosed=1');
     btAddAccBlState.allAccounts = (d.ok && d.accounts) ? d.accounts : [];
+    document.getElementById('bt-addacc-bl-bookie').innerHTML = bookieOptionsHtml('', 'All bookmakers…', [...new Set(btAddAccBlState.allAccounts.map(a => (a.bookie || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)));
     filterBtAddAccountBackLayAccounts();
   } catch (e) { sel.innerHTML = '<option value="">Could not load accounts</option>'; }
   document.getElementById('bt-addacc-bl-modal-overlay').style.display = 'flex';
@@ -18075,7 +18112,7 @@ function logCalcEvBetAsGoalSotMethods(betIdx) {
   onBetsTypeChange();
   toggleBetsAddForm();
 
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) setElVal(el, v); };
   setVal('bef-Book', ocBookieName(bet.bookie));
   setVal('bef-Match', bet.match);
   setVal('bef-Market', bet.market);
@@ -18103,7 +18140,7 @@ function openOutliersBetForm(source, vals) {
   document.getElementById('bets-type-select').value = 'Outliers';
   onBetsTypeChange();
   toggleBetsAddForm();
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) setElVal(el, v); };
   setVal('bef-Source', source);
   setVal('bef-Book', vals.bookie);
   if (typeof refreshLegAccountDropdowns === 'function') refreshLegAccountDropdowns();
@@ -18144,7 +18181,7 @@ function logEvBetToSheet(b) {
   document.getElementById('bets-type-select').value = assistant ? 'Discord' : 'Value';
   onBetsTypeChange();
   toggleBetsAddForm();
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) setElVal(el, v); };
   setVal('bef-Book', ocBookieName(b.bk) || b.bk);
   if (typeof refreshLegAccountDropdowns === 'function') refreshLegAccountDropdowns();
   const desc = `${b.sel} - ${b.mkt}${b.match ? ` (${b.match})` : ''}`;
@@ -19909,7 +19946,7 @@ async function smLog(i) {
     document.getElementById('bets-type-select').value = key;
     onBetsTypeChange();
     toggleBetsAddForm();
-    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v == null ? '' : v); };
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) setElVal(el, v); };
     const books = [...new Set(m.legs.map(l => l.book))];  // the bookmaker field is bef-Book; in any-bookie mode use it only if every leg is at the same one
     const selBook = document.getElementById('sm-book').value;
     const rawBook = selBook !== '__best' ? selBook : (books.length === 1 ? books[0] : '');
@@ -19941,7 +19978,7 @@ function logBaWatchBet(id){
   document.getElementById('bets-type-select').value = 'Goal SOT Methods';
   onBetsTypeChange();
   toggleBetsAddForm();
-  const setVal = (k, v) => { const el = document.getElementById(k); if (el) el.value = (v == null ? '' : v); };
+  const setVal = (k, v) => { const el = document.getElementById(k); if (el) setElVal(el, v); };
   setVal('bef-Book', ocBookieName(r.bookie) || r.bookie);
   setVal('bef-Match', r.match);
   setVal('bef-Market', r.market);
