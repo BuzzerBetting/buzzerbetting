@@ -10446,7 +10446,12 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
     return '<tr style="background:var(--surface2)">' + '<td></td>'.repeat(leadBlank) + cells + (trailBlank === 1 ? '<td></td>' : plTd) + '<td></td><td></td>' + '</tr>';
   }).join('');
 }
+let CASINO_BET_REG = {};
 function casinoRewardBtn(b, refreshName) {
+  CASINO_BET_REG[b.id] = b;
+  return casinoCopyBtn(b, refreshName) + casinoRewardBtnInner(b, refreshName);
+}
+function casinoRewardBtnInner(b, refreshName) {
   if (b.bet_type === 'Casino (Personal)' && CURRENT_USER_ROLE === 'admin') return casinoNoteBtn(b, refreshName) + casinoHandoverBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);
   return casinoNoteBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);
 }
@@ -10463,6 +10468,69 @@ async function casinoSetFinished(betId, on, refreshFn) {
     if (!d.ok) { alert(d.error || 'Could not change Finished'); }
   } catch (e) { alert('Network error — please try again.'); }
   if (refreshFn) refreshFn();
+}
+// Copy offer (2026-12-21): same offer name, bookie, EV, note, row count and reward dates; balances blank; pick the new account.
+function casinoCopyBtn(b, refreshName) {
+  return '<button class="add-btn" onclick="casinoCopyOffer(' + b.id + ', ' + refreshName + ')" title="Copy this offer (name, bookie, EV, note, rows, reward dates) onto another account"><i class="ti ti-copy"></i></button>';
+}
+async function casinoCopyOffer(betId, refreshFn) {
+  const src = CASINO_BET_REG[betId];
+  if (!src) { alert('Reload the page and try again.'); return; }
+  const old = document.getElementById('casino-copy-overlay'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'casino-copy-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center';
+  const f = src.fields || {};
+  const nRows = (Array.isArray(f['Extra Rows']) ? f['Extra Rows'].length : 0) + 1;
+  ov.innerHTML = '<div class="card card-pad" style="width:min(440px,92vw);max-height:90vh;overflow:auto"><div class="sec-title" style="margin:0 0 6px;font-size:16px">Copy offer</div>' +
+    '<div style="font-size:13px;color:var(--text2);margin-bottom:12px"><b>' + escapeHtml(f.Bookie || '') + '</b> — ' + escapeHtml(f.Offer || '') + (f.EV != null ? ' · EV £' + Number(f.EV).toFixed(2) : '') + ' · ' + nRows + ' row' + (nRows === 1 ? '' : 's') + (f['Reward Date'] ? ' · reward ' + escapeHtml(f['Reward Date']) : '') + (f['Offer Note'] ? '<br><i>' + escapeHtml(f['Offer Note']) + '</i>' : '') + '</div>' +
+    '<label class="lbl">Bookmaker</label><select id="cc-bookie" style="margin-bottom:10px"></select>' +
+    '<label class="lbl">Account for the new offer</label><select id="cc-account" style="margin-bottom:12px"><option value="">Loading…</option></select>' +
+    '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="add-btn" id="cc-cancel">Cancel</button><button class="add-btn" id="cc-go" style="background:var(--brand);color:#fff;border-color:var(--brand)">Add offer</button></div><div id="cc-msg" style="margin-top:8px;font-size:13px"></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('cc-cancel').onclick = () => ov.remove();
+  let accounts = [];
+  const fill = () => {
+    const bk = document.getElementById('cc-bookie').value;
+    const list = btSortAccountsForPicker(accounts.filter(a => (a.bookie || '').trim() === bk));
+    document.getElementById('cc-account').innerHTML = '<option value="">Select account…</option>' + list.map(a => '<option value="' + a.id + '">' + escapeHtml(a.account_id || a.profile || ('#' + a.id)) + (a.profile && a.account_id ? ' · ' + escapeHtml(a.profile) : '') + '</option>').join('');
+  };
+  try {
+    const d = await ledgerApi('accounts?excludeClosed=1');
+    accounts = (d.ok && d.accounts) ? d.accounts : [];
+    const books = [...new Set(accounts.map(a => (a.bookie || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    document.getElementById('cc-bookie').innerHTML = bookieOptionsHtml(f.Bookie || '', 'Select bookmaker…', books);
+    document.getElementById('cc-bookie').onchange = fill;
+    fill();
+  } catch (e) { document.getElementById('cc-msg').innerHTML = '<span style="color:var(--red)">Could not load accounts.</span>'; }
+  document.getElementById('cc-go').onclick = async () => {
+    const accId = parseInt(document.getElementById('cc-account').value, 10);
+    const msg = document.getElementById('cc-msg');
+    if (!accId) { msg.innerHTML = '<span style="color:var(--red)">Pick an account.</span>'; return; }
+    const bookie = document.getElementById('cc-bookie').value;
+    const skip = new Set(['Rows', 'Extra Rows', 'Finished', 'Handed Over', 'Bookie', ...CASINO_BALANCE_KEYS]);
+    const nf = { Bookie: bookie };
+    Object.keys(f).forEach(k => { if (!skip.has(k)) nf[k] = f[k]; });
+    CASINO_BALANCE_KEYS.forEach(k => { nf[k] = null; });
+    const extra = Array.isArray(f['Extra Rows']) ? f['Extra Rows'] : [];
+    if (extra.length) {
+      nf['Rows'] = extra.length + 1;
+      nf['Extra Rows'] = extra.map(r => { const o = Object.fromEntries(CASINO_BALANCE_KEYS.map(k => [k, null])); if (r && r['Reward Date']) { o['Reward Date'] = r['Reward Date']; if (r['Reward Days']) o['Reward Days'] = r['Reward Days']; } return o; });
+    }
+    msg.innerHTML = '<span style="color:var(--text2)">Adding…</span>';
+    try {
+      const d = await ledgerApi('bets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bet_type: src.bet_type, fields: nf, legs: [{ account_id: accId, stake: 0.01 }] }) });
+      if (!d.ok) { msg.innerHTML = '<span style="color:var(--red)">' + escapeHtml(d.error || 'Failed') + '</span>'; return; }
+      // extra rows' reward reminders (the create route only handles row 1's)
+      const nb = d.bet;
+      for (let i = 0; i < extra.length; i++) {
+        const r = extra[i];
+        if (r && r['Reward Date']) await ledgerApi('bets/' + nb.id + '/reward', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: r['Reward Date'], days: r['Reward Days'] || 0, row: i + 1 }) });
+      }
+      ov.remove();
+      if (refreshFn) refreshFn();
+    } catch (e) { msg.innerHTML = '<span style="color:var(--red)">Network error.</span>'; }
+  };
 }
 function casinoNoteBtn(b, refreshName) {
   const n = b.fields && b.fields['Offer Note'];
