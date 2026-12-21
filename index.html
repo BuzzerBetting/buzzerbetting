@@ -698,7 +698,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
 
   <div id="bt-detail-legend" style="display:none;margin-bottom:12px;font-size:12.5px;color:var(--text2);align-items:center;gap:8px">
     <span style="display:inline-block;width:12px;height:12px;background:var(--amber-bg);border:1px solid var(--amber-bd);border-radius:3px"></span>
-    Orange row = still in progress (Bonus balance not yet filled in)
+    Orange row = still in progress (a column is not filled in and Finished is not ticked)
   </div>
 
   <div id="bt-handover-card" style="display:none"></div>
@@ -9777,10 +9777,7 @@ function renderBtDetailTable(bets) {
   </tr></thead><tbody>`;
   bets.forEach(b => {
     const resColor = b.result==='won'?'var(--green)':b.result==='lost'?'var(--red)':b.result==='placed'?'var(--blue)':b.result==='void'?'var(--text3)':'var(--amber)';
-    const isCasinoInProgress = (b.bet_type === 'Casino' || b.bet_type === 'Casino (Personal)') && (
-      b.fields['Bonus Starting Balance'] === undefined || b.fields['Bonus Starting Balance'] === null ||
-      b.fields['Bonus Finish Balance'] === undefined || b.fields['Bonus Finish Balance'] === null
-    ) || casinoRowsIncomplete(b.fields);
+    const isCasinoInProgress = isCasinoBet(b) && b.result === 'open';
     html += `<tr${isCasinoInProgress ? ' style="background:var(--amber-bg)"' : ''}>
       <td>${formatLedgerDate(b.date)}</td>
       ${showNotesCol ? `<td>${b.has_note
@@ -10419,6 +10416,10 @@ const CASINO_COLUMN_ORDER = ['Bookie', 'Offer', 'EV', ...CASINO_BALANCE_KEYS];
 function isCasinoBet(b) { return b && (b.bet_type === 'Casino' || b.bet_type === 'Casino (Personal)'); }
 function casinoRowDone(r) {
   const n = k => typeof (r || {})[k] === 'number';
+  return n('Wager Starting Balance') && n('Wager Finish Balance') && n('Bonus Starting Balance') && n('Bonus Finish Balance');
+}
+function casinoRowHasPair(r) {
+  const n = k => typeof (r || {})[k] === 'number';
   return (n('Wager Starting Balance') && n('Wager Finish Balance')) || (n('Bonus Starting Balance') && n('Bonus Finish Balance'));
 }
 function casinoRowsIncomplete(fields) {
@@ -10440,7 +10441,7 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
       const disp = blank ? '<i class="ti ti-plus" style="color:var(--text3)"></i>' : formatBetField(k, v);
       return '<td class="r"><span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="editCasinoBalanceField(' + b.id + ", '" + k + "', " + (v || 0) + ', ' + refreshName + ', ' + row + ')" title="' + (blank ? 'Click to add a value' : 'Click to amend') + '">' + disp + '</span></td>';
     }).join('');
-    const rp = casinoRowDone(r) ? casinoRowPl(r) : null;
+    const rp = casinoRowHasPair(r) ? casinoRowPl(r) : null;
     const plTd = '<td class="r" style="font-size:12px;color:' + (rp == null ? 'var(--text3)' : rp >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (rp == null ? '—' : (rp >= 0 ? '+' : '-') + '£' + Math.abs(rp).toFixed(2)) + '</td>';
     return '<tr style="background:var(--surface2)">' + '<td></td>'.repeat(leadBlank) + cells + (trailBlank === 1 ? '<td></td>' : plTd) + '<td></td><td></td>' + '</tr>';
   }).join('');

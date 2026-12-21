@@ -2578,7 +2578,9 @@ function casinoRowList(fields) {
 }
 function casinoRowComplete(r) {
   const n = k => typeof r[k] === 'number';
-  return (n('Wager Starting Balance') && n('Wager Finish Balance')) || (n('Bonus Starting Balance') && n('Bonus Finish Balance'));
+  // 2026-12-21 (user): a row is only complete when ALL four columns are filled in; otherwise the offer stays Open until
+  // the Finished box is ticked by hand.
+  return n('Wager Starting Balance') && n('Wager Finish Balance') && n('Bonus Starting Balance') && n('Bonus Finish Balance');
 }
 function casinoOfferPl(fields) {
   return +casinoRowList(fields).reduce((t, r) => t + ((r['Wager Finish Balance'] || 0) - (r['Wager Starting Balance'] || 0)) + ((r['Bonus Finish Balance'] || 0) - (r['Bonus Starting Balance'] || 0)), 0).toFixed(2);
