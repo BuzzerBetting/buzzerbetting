@@ -3131,11 +3131,19 @@ router.post('/debt-transactions', (req, res) => {
 const ukToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
 const addDaysYmd = (ymd, n) => { const t = new Date(ymd + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 const fmtYmd = ymd => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+// 'ok' = on an Assistant sheet or handed over; 'buzzer' = still Buzzer-only (Assistant can see the reminder but not act on it yet).
+function rewardHandState(betId) {
+  const b = db.prepare(`SELECT bet_type, fields FROM bets WHERE id = ?`).get(betId);
+  if (!b) return 'ok';
+  if (getBetTypeGroup(b.bet_type) !== 'buzzer') return 'ok';
+  let f = {}; try { f = JSON.parse(b.fields); } catch (e) {}
+  return f['Handed Over'] ? 'ok' : 'buzzer';
+}
 function releaseDueTodos() {
   try {
     const due = db.prepare(`SELECT * FROM todos WHERE kind = 'reward' AND notified = 0 AND status = 'open' AND due_date <= ?`).all(ukToday());
     for (const t of due) {
-      pushNotification('todo', 'staff', 'Casino reward available', t.note);
+      pushNotification('todo', 'staff', 'Casino reward available', t.note + (rewardHandState(t.bet_id) === 'buzzer' ? ' — Buzzer\'s offer, not handed over yet: ask Buzzer if you want it' : ''));
       db.prepare(`UPDATE todos SET notified = 1 WHERE id = ?`).run(t.id);
     }
   } catch (e) { /* non-fatal */ }
@@ -3170,6 +3178,7 @@ router.get('/todos', (req, res) => {
     else if (status === 'open') rows = db.prepare(`SELECT * FROM todos WHERE status = 'open' AND (due_date IS NULL OR due_date <= ?) ORDER BY created_at DESC`).all(today);
     else if (status) rows = db.prepare(`SELECT * FROM todos WHERE status = ? ORDER BY created_at DESC`).all(status);
     else rows = db.prepare(`SELECT * FROM todos ORDER BY created_at DESC LIMIT 500`).all();
+    rows.forEach(t => { if (t.kind === 'reward') t.hand = rewardHandState(t.bet_id); });
     res.json({ ok: true, todos: rows, today });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });

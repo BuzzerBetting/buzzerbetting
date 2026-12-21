@@ -4593,6 +4593,12 @@ async function refreshTodoPage() {
 // Reward reminders carry due_date + available_days: show when it is claimable and how long is left.
 function todoYmdFmt(ymd) { return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); }
 function todoDaysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 86400000); }
+function todoHandTag(r) {
+  if (r.kind !== 'reward' || CURRENT_USER_ROLE !== 'staff') return '';
+  return r.hand === 'buzzer'
+    ? '<div style="font-size:12px;margin-top:4px;color:var(--amber)"><i class="ti ti-hand-stop"></i> Buzzer\'s offer, not handed over yet — message Buzzer if you want to take it on</div>'
+    : '<div style="font-size:12px;margin-top:4px;color:var(--green)"><i class="ti ti-check"></i> Yours to complete — it is on your Casino sheet</div>';
+}
 function todoRewardLine(r, today) {
   if (!r.due_date) return '';
   const days = r.available_days || 0;
@@ -4616,7 +4622,7 @@ async function renderTodoUpcoming() {
     const isAdmin = CURRENT_USER_ROLE === 'admin';
     el.innerHTML = rows.map(r => '<div style="padding:10px 0;border-bottom:0.5px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:12px">' +
       '<div style="flex:1"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span style="font-size:10px;font-weight:600;text-transform:uppercase;color:var(--blue);border:0.5px solid var(--blue);border-radius:4px;padding:1px 6px">' + (r.kind === 'reward' ? 'Reward' : 'Scheduled') + '</span></div>' +
-      '<div style="font-size:14px">' + escapeHtml(r.note) + '</div>' + todoRewardLine(r, d.today) + '</div>' +
+      '<div style="font-size:14px">' + escapeHtml(r.note) + '</div>' + todoRewardLine(r, d.today) + todoHandTag(r) + '</div>' +
       (isAdmin ? '<div style="flex-shrink:0"><button class="add-btn" onclick="deleteTodo(' + r.id + ')" style="color:var(--red);border-color:var(--red)">Cancel</button></div>' : '') + '</div>').join('');
   } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load.</div>'; }
 }
@@ -4636,7 +4642,7 @@ async function renderTodoOpen() {
           <span style="font-size:10px;font-weight:600;text-transform:uppercase;color:${urgencyColor[r.urgency]};border:0.5px solid ${urgencyColor[r.urgency]};border-radius:4px;padding:1px 6px">${urgencyLabel[r.urgency]}</span>
           <span style="font-size:11px;color:var(--text3)">${formatLedgerDate(r.created_at)}</span>
         </div>
-        <div style="font-size:14px">${escapeHtml(r.note)}</div>${todoRewardLine(r, todayYmd)}
+        <div style="font-size:14px">${escapeHtml(r.note)}</div>${todoRewardLine(r, todayYmd)}${todoHandTag(r)}
       </div>
       ${!isAdmin ? `<div style="display:flex;gap:6px;flex-shrink:0">
         <button class="add-btn" onclick="completeTodo(${r.id})" style="color:var(--green);border-color:var(--green)"><i class="ti ti-check"></i> Done</button>
