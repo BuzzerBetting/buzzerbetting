@@ -2587,7 +2587,8 @@ function casinoOfferPl(fields) {
 // or reopen a settled one that has just gained an unfinished row. Runs inside a transaction.
 function applyCasinoFields(betId, bet, fields) {
   const newPl = casinoOfferPl(fields);
-  const complete = casinoRowList(fields).every(casinoRowComplete);
+  // Finished = every row filled in, OR the Finished box ticked by hand (unfilled columns then count as £0).
+  const complete = casinoRowList(fields).every(casinoRowComplete) || !!fields['Finished'];
   const legs = db.prepare(`SELECT * FROM bet_legs WHERE bet_id = ?`).all(betId);
   const totalLegStake = legs.reduce((s, l) => s + l.stake, 0);
   const share = leg => totalLegStake > 0 ? leg.stake / totalLegStake : (legs.length ? 1 / legs.length : 0);
@@ -2711,6 +2712,22 @@ router.post('/bets/:id/reward', (req, res) => {
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 
+// POST /api/ledger/bets/:id/casino-finished — body { on }. Ticks/unticks the Finished box. Ticked = the offer is finished even with
+// unfilled columns (they count as £0); unticked = back to Open unless every column is filled in.
+router.post('/bets/:id/casino-finished', (req, res) => {
+  const run = db.transaction(betId => {
+    const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
+    if (!bet) throw new Error('Bet not found');
+    if (!isCasinoType(bet.bet_type)) throw new Error('Only Casino offers have a Finished box');
+    if (casinoStaffBlocked(req, bet)) throw new Error('Staff can only edit Assistant sheets or offers handed over to them.');
+    const fields = JSON.parse(bet.fields);
+    if ((req.body || {}).on === false) delete fields['Finished']; else fields['Finished'] = 1;
+    return applyCasinoFields(betId, bet, fields);
+  });
+  try { res.json(Object.assign({ ok: true }, run(req.params.id))); }
+  catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
 // POST /api/ledger/bets/:id/casino-note — body { note }. Free-text extra details on a Casino offer (blank clears it).
 router.post('/bets/:id/casino-note', (req, res) => {
   try {
@@ -2739,6 +2756,7 @@ router.post('/bets/:id/casino-add-row', (req, res) => {
     extra.push({ 'Wager Starting Balance': null, 'Wager Finish Balance': null, 'Bonus Starting Balance': null, 'Bonus Finish Balance': null });
     fields['Extra Rows'] = extra;
     fields['Rows'] = extra.length + 1;
+    delete fields['Finished']; // a new row means the offer is in progress again
     return Object.assign(applyCasinoFields(betId, bet, fields), { rows: fields['Rows'] });
   });
   try { res.json(Object.assign({ ok: true }, add(req.params.id))); }
