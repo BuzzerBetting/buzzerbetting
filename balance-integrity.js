@@ -87,7 +87,8 @@ function expectedBalances() {
                               FROM bet_legs bl JOIN bets b ON b.id = bl.bet_id`).all()) {
     let free = freeCache.get(l.bet_id);
     if (free === undefined) { free = isFreeOrCasino(l.bet_type, parse(l.fields)); freeCache.set(l.bet_id, free); }
-    const v = l.settled ? (l.leg_pl || 0) : -legCommitted(l, free);
+    // Open Casino offers already carry their running P/L in the balance (leg_pl), so it counts here too.
+    const v = l.settled ? (l.leg_pl || 0) : -legCommitted(l, free) + (/^Casino/.test(l.bet_type) ? (l.leg_pl || 0) : 0);
     bets.set(l.account_id, (bets.get(l.account_id) || 0) + v);
   }
   const out = [];

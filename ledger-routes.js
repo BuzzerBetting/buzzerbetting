@@ -2586,44 +2586,23 @@ function casinoOfferPl(fields) {
 // Saves `fields` on the bet and brings its settlement in line: settle when complete, correct a settled one,
 // or reopen a settled one that has just gained an unfinished row. Runs inside a transaction.
 function applyCasinoFields(betId, bet, fields) {
+  // 2026-12-21 (user): the account balance follows the offer's running P/L, even while it is still in progress.
+  // bet_legs.leg_pl is the amount already applied to the account (open or finished); every edit applies only the difference.
   const newPl = casinoOfferPl(fields);
-  // Finished = every row filled in, OR the Finished box ticked by hand (unfilled columns then count as £0).
-  const complete = casinoRowList(fields).every(casinoRowComplete) || !!fields['Finished'];
+  const finished = casinoRowList(fields).every(casinoRowComplete) || !!fields['Finished'];
   const legs = db.prepare(`SELECT * FROM bet_legs WHERE bet_id = ?`).all(betId);
   const totalLegStake = legs.reduce((s, l) => s + l.stake, 0);
   const share = leg => totalLegStake > 0 ? leg.stake / totalLegStake : (legs.length ? 1 / legs.length : 0);
-  let newResult = bet.result;
-  if (bet.result !== 'open') {
-    if (complete) {
-      // Already settled and still complete: a correction. Reverse the old P/L, apply the new one.
-      for (const leg of legs) {
-        const newLegPl = +(newPl * share(leg)).toFixed(2);
-        db.prepare(`UPDATE accounts SET balance = balance - ? + ?, updated_at = datetime('now') WHERE id = ?`).run(leg.leg_pl || 0, newLegPl, leg.account_id);
-        db.prepare(`UPDATE bet_legs SET leg_pl = ? WHERE id = ?`).run(newLegPl, leg.id);
-      }
-      newResult = newPl > 0 ? 'won' : newPl < 0 ? 'lost' : 'void';
-    } else {
-      // A new unfinished row on a settled offer: take its P/L back off the account and reopen it.
-      for (const leg of legs) {
-        db.prepare(`UPDATE accounts SET balance = balance - ?, updated_at = datetime('now') WHERE id = ?`).run(leg.leg_pl || 0, leg.account_id);
-        db.prepare(`UPDATE bet_legs SET settled = 0, leg_pl = 0 WHERE id = ?`).run(leg.id);
-      }
-      newResult = 'open';
-      db.prepare(`UPDATE bets SET result = 'open', settled_at = NULL WHERE id = ?`).run(betId);
-    }
-  } else if (complete) {
-    // Real Casino offers can be bonus-only or wager-only, so a row is complete once either pair is filled in
-    // (the other counts as £0); every row of a multi-row offer must be.
-    newResult = newPl > 0 ? 'won' : newPl < 0 ? 'lost' : 'void';
-    for (const leg of legs) {
-      const newLegPl = +(newPl * share(leg)).toFixed(2);
-      db.prepare(`UPDATE accounts SET balance = balance + ?, updated_at = datetime('now') WHERE id = ?`).run(newLegPl, leg.account_id);
-      db.prepare(`UPDATE bet_legs SET settled = 1, leg_pl = ? WHERE id = ?`).run(newLegPl, leg.id);
-    }
-    db.prepare(`UPDATE bets SET result = ?, pl = ?, fields = ?, settled_at = datetime('now') WHERE id = ?`).run(newResult, newPl, JSON.stringify(fields), betId);
-    return { pl: newPl, result: newResult };
+  for (const leg of legs) {
+    const newLegPl = +(newPl * share(leg)).toFixed(2);
+    const delta = +(newLegPl - (leg.leg_pl || 0)).toFixed(2);
+    if (delta) db.prepare(`UPDATE accounts SET balance = balance + ?, updated_at = datetime('now') WHERE id = ?`).run(delta, leg.account_id);
+    db.prepare(`UPDATE bet_legs SET settled = ?, leg_pl = ? WHERE id = ?`).run(finished ? 1 : 0, newLegPl, leg.id);
   }
-  db.prepare(`UPDATE bets SET pl = ?, fields = ?, result = ? WHERE id = ?`).run(newPl, JSON.stringify(fields), newResult, betId);
+  // A row counts as filled in once either pair is (bonus-only / wager-only offers); every row must be, or Finished ticked.
+  const newResult = !finished ? 'open' : newPl > 0 ? 'won' : newPl < 0 ? 'lost' : 'void';
+  const settledAt = !finished ? null : (bet.result !== 'open' && bet.settled_at) ? bet.settled_at : new Date().toISOString().slice(0, 19).replace('T', ' ');
+  db.prepare(`UPDATE bets SET pl = ?, fields = ?, result = ?, settled_at = ? WHERE id = ?`).run(newPl, JSON.stringify(fields), newResult, settledAt, betId);
   return { pl: newPl, result: newResult };
 }
 
