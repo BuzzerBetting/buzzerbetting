@@ -4697,7 +4697,7 @@ router.get('/bet-alert-bfex-book', async (req, res) => {
 router.get('/backlay-bets', async (req, res) => {
   try {
     const c = Math.min(0.5, Math.max(0, (parseFloat(req.query.comm) || 2) / 100));
-    const minPct = parseFloat(req.query.min); const minLock = Number.isFinite(minPct) ? minPct : 5;
+    const minPct = parseFloat(req.query.min); const minLock = Number.isFinite(minPct) ? minPct : 3;
     const minLayRaw = parseFloat(req.query.minLay); const minLay = Number.isFinite(minLayRaw) ? minLayRaw : 10;
     const now = Date.now();
     const rows = [];
