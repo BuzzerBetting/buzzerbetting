@@ -11282,7 +11282,7 @@ async function openNevBl(i, fromBl){
   if (fromBl) Object.assign(NEV_BOOKS, BA_BL_BOOKS);   // the tab's own live books, so the lay/size below match the row
   const key = nevLegKey(b);
   const bookie = ocBookieName(b.bk) || b.bk || '';
-  NEV_BL = { b, key, bookie, stake: (fromBl && b.blMaxStake > 0 ? Math.max(1, Math.min(100, Math.floor(b.blMaxStake))) : 100), odds: Number(b.odds), lay: (nevAdj(b, NEV_BOOKS[key]) || {}).lay || '', laySize: (nevAdj(b, NEV_BOOKS[key]) || {}).laySize, comm: null, acc: '' };
+  NEV_BL = { b, key, bookie, stake: (fromBl && b.blMaxStake > 0 ? Math.max(1, Math.min(100, Math.floor(b.blMaxStake))) : 100), odds: Number(b.odds), lay: (nevAdj(b, NEV_BOOKS[key]) || {}).lay || '', laySize: (nevAdj(b, NEV_BOOKS[key]) || {}).laySize, comm: null, acc: '', exBookie: '', exAcc: '' };
   let ov = document.getElementById('nevbl-overlay');
   if (!ov) {
     ov = document.createElement('div');
@@ -11295,6 +11295,7 @@ async function openNevBl(i, fromBl){
   ov.innerHTML = '<div class="card" style="width:440px;max-width:100%;padding:18px;color:var(--text3)">Loading…</div>';
   if (nevBuzzer()) await Promise.all([ensureLedgerAccounts(), loadBfexAcct()]);
   NEV_BL.comm = +(bfexComm() * 100).toFixed(2);
+  NEV_BL.exBookie = (BFEX_ACCT && BFEX_ACCT.bookie) || 'BetFair'; NEV_BL.exAcc = (BFEX_ACCT && BFEX_ACCT.id) || '';
   renderNevBl();
   try {  // fresh lay price for the modal
     const d = await ledgerApi('bet-alert-bfex-book?legs=' + encodeURIComponent(key));
@@ -11319,7 +11320,11 @@ function renderNevBl(){
       <label style="${lbl}">Back stake (£)<input id="nevbl-stake" type="number" step="0.01" min="0" value="${s.stake}" oninput="NEV_BL.stake=parseFloat(this.value);nevBlCalc()" style="width:100%;box-sizing:border-box;background:var(--surface2);color:var(--text);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 8px;font-size:13px;font-family:inherit"></label>
       <label style="${lbl}">Back odds<input id="nevbl-odds" type="number" step="0.01" min="1.01" value="${s.odds}" oninput="NEV_BL.odds=parseFloat(this.value);nevBlCalc()" style="width:100%;box-sizing:border-box;background:var(--surface2);color:var(--text);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 8px;font-size:13px;font-family:inherit"></label>
     </div>
-    <div style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text3);margin-bottom:6px">Lay — ${!buzz ? 'Betfair Exchange' : ex.id ? escapeHtml(ex.label) + ' <a href="javascript:void(0)" onclick="toggleBfexAcctPanel(event)" style="text-transform:none;letter-spacing:0;margin-left:4px">change</a>' : '<span style="color:var(--red);text-transform:none;letter-spacing:0">no exchange account selected</span> <a href="javascript:void(0)" onclick="toggleBfexAcctPanel(event)" style="text-transform:none;letter-spacing:0;margin-left:4px">pick one</a>'}</div>
+    <div style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text3);margin-bottom:6px">Lay${buzz ? '' : ' — Betfair Exchange'}</div>
+    ${buzz ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <label style="${lbl}">Exchange site<select id="nevbl-exsite" onchange="nevBlExSite(this.value)" style="width:100%;box-sizing:border-box;background:var(--surface2);color:var(--text);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 8px;font-size:13px;font-family:inherit">${nevBlExchangeOpts(s.exBookie)}</select></label>
+      <label style="${lbl}">Exchange account<select id="nevbl-exacc" onchange="NEV_BL.exAcc=this.value" style="width:100%;box-sizing:border-box;background:var(--surface2);color:var(--text);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 8px;font-size:13px;font-family:inherit">${accountOptionsHtml(s.exAcc || null, s.exBookie)}</select></label>
+    </div>` : ''}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px">
       <label style="${lbl}">Lay odds<input id="nevbl-lay" type="number" step="0.01" min="1.01" value="${s.lay}" oninput="NEV_BL.lay=parseFloat(this.value);NEV_BL.layTouched=true;nevBlCalc()" style="width:100%;box-sizing:border-box;background:var(--surface2);color:var(--text);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 8px;font-size:13px;font-family:inherit"></label>
       <label style="${lbl}">Commission %<input id="nevbl-comm" type="number" step="0.1" min="0" max="50" value="${s.comm}" oninput="NEV_BL.comm=parseFloat(this.value);nevBlCalc()" style="width:100%;box-sizing:border-box;background:var(--surface2);color:var(--text);border:.5px solid var(--border);border-radius:var(--radius);padding:7px 8px;font-size:13px;font-family:inherit"></label>
@@ -11331,6 +11336,20 @@ function renderNevBl(){
     <div style="font-size:11px;color:var(--text3);margin-top:8px">Logs to Buzzer &gt; Back &amp; Lay (not Value).</div>` : ''}
   </div>`;
   nevBlCalc();
+}
+// Exchange site list for the B&L modal: every bookie that has accounts, Betfair first (the live lay price is always Betfair's;
+// pick another site and type its lay odds).
+function nevBlExchangeOpts(cur){
+  const set = new Set(['BetFair']);
+  (LEDGER_ACCOUNTS || []).forEach(a => { if (a.bookie) set.add(a.bookie); });
+  const rest = [...set].filter(b => b !== 'BetFair').sort((a, b) => a.localeCompare(b));
+  return ['BetFair', ...rest].map(b => `<option value="${escapeHtml(b)}" ${b === cur ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('');
+}
+function nevBlExSite(v){
+  if (!NEV_BL) return;
+  NEV_BL.exBookie = v; NEV_BL.exAcc = '';
+  if (v === ((BFEX_ACCT || {}).bookie || 'BetFair')) NEV_BL.exAcc = (BFEX_ACCT || {}).id || '';
+  renderNevBl();
 }
 function nevBlCalc(){
   const out = document.getElementById('nevbl-out');
@@ -11349,12 +11368,12 @@ function nevBlCalc(){
 async function submitNevBl(){
   const s = NEV_BL, msg = document.getElementById('nevbl-msg'), btn = document.getElementById('nevbl-log');
   if (!s || !nevBuzzer()) return;
-  const ex = BFEX_ACCT || {};
+  const exAccId = (document.getElementById('nevbl-exacc') || {}).value || s.exAcc;
   const accId = (document.getElementById('nevbl-acc') || {}).value || s.acc;
   const stake = parseFloat(s.stake), odds = parseFloat(s.odds), lay = parseFloat(s.lay), c = (parseFloat(s.comm) || 0) / 100;
   const err = t => { msg.innerHTML = `<span style="color:var(--red)">${t}</span>`; };
   if (!accId) return err('Select the bookie account.');
-  if (!ex.id) return err('Pick your exchange account first (BFEX, top right).');
+  if (!exAccId) return err('Select the exchange account.');
   if (!(stake > 0) || !(odds > 1) || !(lay > 1)) return err('Back stake, back odds and lay odds are all needed.');
   if (isNaN(c) || c < 0 || c >= 1) return err('Commission must be between 0 and 100%.');
   const lk = nevLock(stake, odds, lay, c);
@@ -11362,7 +11381,7 @@ async function submitNevBl(){
   const b = s.b;
   const fields = {
     'Bookie': normalizeBookieInput(s.bookie) || s.bookie,
-    'Exchange Site': ex.bookie || 'BetFair',
+    'Exchange Site': s.exBookie || 'BetFair',
     'Bet Description': `${b.sel} - ${b.mkt}${b.match ? ` (${b.match})` : ''}`,
     'Back Odds': +odds.toFixed(3), 'Lay Odds': +lay.toFixed(3),
     'Back Stake': +stake.toFixed(2), 'Lay Stake': layStake,
@@ -11373,7 +11392,7 @@ async function submitNevBl(){
     const d = await ledgerApi('bets/backlay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       date: new Date().toISOString(), fields,
       backLegs: [{ account_id: accId, stake: +stake.toFixed(2), odds }],
-      layLegs: [{ account_id: ex.id, stake: layStake, odds: lay, commission: c }],
+      layLegs: [{ account_id: exAccId, stake: layStake, odds: lay, commission: c }],
     }) });
     if (d && d.ok) {
       msg.innerHTML = `<span style="color:var(--green)"><i class="ti ti-check"></i> Logged to Back &amp; Lay — lay £${layStake.toFixed(2)} at ${lay}</span>`;
