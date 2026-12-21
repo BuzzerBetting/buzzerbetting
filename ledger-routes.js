@@ -2629,10 +2629,44 @@ function applyCasinoFields(betId, bet, fields) {
 // PATCH /api/ledger/bets/:id/casino-balance — corrects any of the four Casino balance fields (Wager/Bonus
 // Starting/Finish Balance) on row `row` (0 = the offer's own row, the default; 1+ = extra rows).
 // Total P/L is recomputed across every row and the linked account balance adjusted to match.
+// Hand over to Assistant (2026-12-21, user): a Buzzer-sheet Casino offer flagged fields['Handed Over'] stays on the Buzzer
+// sheet (P/L, account balance) but Assistant staff can see it on their Casino sheet and fill in rows / reward date.
+function casinoStaffBlocked(req, bet) {
+  if (req.userRole !== 'staff' || !bet) return false;
+  if (getBetTypeGroup(bet.bet_type) !== 'buzzer') return false;
+  let f = {}; try { f = JSON.parse(bet.fields); } catch (e) {}
+  return !(isCasinoType(bet.bet_type) && f['Handed Over']);
+}
+// POST /api/ledger/bets/:id/handover — body { on: true|false }. Admin only.
+router.post('/bets/:id/handover', requireAdmin, (req, res) => {
+  try {
+    const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(req.params.id);
+    if (!bet) return res.status(404).json({ ok: false, error: 'Bet not found' });
+    if (bet.bet_type !== 'Casino (Personal)') return res.status(400).json({ ok: false, error: 'Only Buzzer Casino offers can be handed over' });
+    const fields = JSON.parse(bet.fields);
+    if ((req.body || {}).on === false) delete fields['Handed Over']; else fields['Handed Over'] = 1;
+    db.prepare(`UPDATE bets SET fields = ? WHERE id = ?`).run(JSON.stringify(fields), bet.id);
+    res.json({ ok: true, handedOver: !!fields['Handed Over'] });
+  } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+// GET /api/ledger/bets/handed-over — open handed-over offers, for the Assistant Casino sheet (staff + admin). Only the
+// offer-level fields staff need are returned, never the rest of the Buzzer sheet.
+router.get('/bets/handed-over', (req, res) => {
+  try {
+    const rows = db.prepare(`SELECT * FROM bets WHERE bet_type = 'Casino (Personal)' AND json_extract(fields, '$."Handed Over"') = 1 AND result = 'open' ORDER BY date DESC, id DESC`).all();
+    const legStmt = db.prepare(`SELECT a.account_id AS code, a.bookie FROM bet_legs l JOIN accounts a ON a.id = l.account_id WHERE l.bet_id = ? LIMIT 1`);
+    res.json({ ok: true, bets: rows.map(b => {
+      const f = JSON.parse(b.fields); const leg = legStmt.get(b.id) || {};
+      return { id: b.id, date: b.date, result: b.result, bookie: leg.bookie || f.Bookie || '', account: leg.code || '', fields: Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'EV')) };
+    }) });
+  } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+
 router.patch('/bets/:id/casino-balance', (req, res) => {
   const updateBalance = db.transaction((betId, newVals) => {
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
     if (!bet) throw new Error('Bet not found');
+    if (casinoStaffBlocked(req, bet)) throw new Error('Staff can only edit Assistant sheets or offers handed over to them.');
     const fields = JSON.parse(bet.fields);
     const row = parseInt(newVals.row, 10) || 0;
     let target = fields;
@@ -2657,6 +2691,7 @@ router.post('/bets/:id/reward', (req, res) => {
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(req.params.id);
     if (!bet) return res.status(404).json({ ok: false, error: 'Bet not found' });
     if (!isCasinoType(bet.bet_type)) return res.status(400).json({ ok: false, error: 'Only Casino offers have a reward date' });
+    if (casinoStaffBlocked(req, bet)) return res.status(403).json({ ok: false, error: 'Staff can only edit Assistant sheets or offers handed over to them.' });
     const date = String((req.body || {}).date || '').trim();
     const days = parseInt((req.body || {}).days, 10) || 0;
     if (date && !validYmd(date)) return res.status(400).json({ ok: false, error: 'date must be YYYY-MM-DD' });
@@ -2676,6 +2711,7 @@ router.post('/bets/:id/casino-add-row', (req, res) => {
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
     if (!bet) throw new Error('Bet not found');
     if (!isCasinoType(bet.bet_type)) throw new Error('Only Casino offers have balance rows');
+    if (casinoStaffBlocked(req, bet)) throw new Error('Staff can only edit Assistant sheets or offers handed over to them.');
     const fields = JSON.parse(bet.fields);
     const extra = Array.isArray(fields['Extra Rows']) ? fields['Extra Rows'] : [];
     extra.push({ 'Wager Starting Balance': null, 'Wager Finish Balance': null, 'Bonus Starting Balance': null, 'Bonus Finish Balance': null });
@@ -4569,6 +4605,10 @@ router.delete('/fotmob-leagues/:id', (req, res) => {
 router.get('/bets/open-summary', (req, res) => {
   try {
     const rows = db.prepare(`SELECT bet_type, COUNT(*) c FROM bets WHERE result = 'open' GROUP BY bet_type ORDER BY bet_type`).all();
+    if (req.userRole === 'staff') {
+      const h = db.prepare(`SELECT COUNT(*) c FROM bets WHERE bet_type = 'Casino (Personal)' AND result = 'open' AND json_extract(fields, '$."Handed Over"') = 1`).get().c;
+      if (h) { const r = rows.find(x => x.bet_type === 'Casino'); if (r) r.c += h; else rows.push({ bet_type: 'Casino', c: h }); }
+    }
     res.json({ ok: true, types: rows });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });

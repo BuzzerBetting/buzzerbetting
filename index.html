@@ -701,6 +701,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     Orange row = still in progress (Bonus balance not yet filled in)
   </div>
 
+  <div id="bt-handover-card" style="display:none"></div>
   <div class="card wide" style="padding:0;overflow:hidden">
     <div class="scroll-tall" id="bt-detail-table-wrap"><div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div></div>
   </div>
@@ -919,6 +920,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <button class="back" onclick="showTopSec('bettracking')"><i class="ti ti-arrow-left"></i> Bet Tracking</button>
   <div class="sec-title" id="bt-open-title">Open Bets</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px" id="bt-open-tabs"></div>
+  <div id="bt-open-handover" style="display:none"></div>
   <div class="card wide" style="padding:0;overflow:hidden">
     <div class="scroll-tall" id="bt-open-table-wrap"><div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div></div>
   </div>
@@ -9636,6 +9638,7 @@ async function loadBetTrackingDetail() {
 }
 
 async function fetchBtDetailPage() {
+  renderCasinoHandedOver('bt-handover-card', btDetailType);
   renderFreezeTokens('bt-freeze-tokens', btDetailType === 'Freeze');
   const tableWrap = document.getElementById('bt-detail-table-wrap');
   tableWrap.innerHTML = '<div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div>';
@@ -9680,7 +9683,7 @@ async function fetchBtDetailPage() {
     // position it originally occupied — every other column stays exactly where discovery
     // put it.
     if (btDetailType === 'Casino' || btDetailType === 'Casino (Personal)') {
-      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days'].includes(k));
+      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days', 'Handed Over'].includes(k));
       const presentOrdered = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered.length) {
         const firstIdx = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
@@ -10425,6 +10428,51 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
   }).join('');
 }
 function casinoRewardBtn(b, refreshName) {
+  if (b.bet_type === 'Casino (Personal)' && CURRENT_USER_ROLE === 'admin') return casinoHandoverBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);
+  return casinoRewardBtn2(b, refreshName);
+}
+function casinoHandoverBtn(b, refreshName) {
+  const on = !!(b.fields && b.fields['Handed Over']);
+  return '<button class="add-btn" style="' + (on ? 'color:var(--green);border-color:var(--green)' : '') + '" onclick="casinoHandover(' + b.id + ', ' + (on ? 'false' : 'true') + ', ' + refreshName + ')" title="' + (on ? 'Assistant can see and complete this offer. Click to take it back.' : 'Let Assistant see this offer on their Casino sheet and fill in rows. P/L stays on Buzzer.') + '">' + (on ? 'Handed over ✓' : 'Hand over') + '</button>';
+}
+async function casinoHandover(betId, on, refreshFn) {
+  try {
+    const d = await ledgerApi('bets/' + betId + '/handover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
+    if (!d.ok) { alert(d.error || 'Could not change hand-over'); return; }
+    if (refreshFn) refreshFn();
+  } catch (e) { alert('Network error — please try again.'); }
+}
+// Assistant (staff) Casino sheet: offers Buzzer has handed over. Fill rows, Add Row, set reward date; P/L stays on Buzzer.
+async function refreshCasinoHandover() {
+  renderCasinoHandedOver('bt-handover-card', 'Casino');
+  renderCasinoHandedOver('bt-open-handover', 'Casino');
+}
+async function renderCasinoHandedOver(elId, type) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (CURRENT_USER_ROLE !== 'staff' || type !== 'Casino') { el.style.display = 'none'; el.innerHTML = ''; return; }
+  try {
+    const d = await ledgerApi('bets/handed-over');
+    const bets = (d.ok && d.bets) ? d.bets : [];
+    if (!bets.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    const cell = (betId, row, r, k) => {
+      const v = (r || {})[k]; const blank = v === undefined || v === null;
+      return '<td class="r"><span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="editCasinoBalanceField(' + betId + ", '" + k + "', " + (v || 0) + ', refreshCasinoHandover, ' + row + ')">' + (blank ? '<i class="ti ti-plus" style="color:var(--text3)"></i>' : '£' + Number(v).toFixed(2)) + '</span></td>';
+    };
+    el.style.display = 'block';
+    el.innerHTML = '<div class="card card-pad" style="margin-bottom:16px;border-left:3px solid var(--amber)"><div class="sec-title" style="margin:0 0 4px;font-size:15px">In progress from Buzzer</div><div style="font-size:11.5px;color:var(--text3);margin-bottom:12px">Handed over to you to complete. Fill in each row\'s balances as you go; the profit/loss counts on Buzzer\'s sheet, not yours.</div>' +
+      bets.map(b => {
+        const f = b.fields || {}; const extra = Array.isArray(f['Extra Rows']) ? f['Extra Rows'] : [];
+        const rows = [f].concat(extra);
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+        const rewardLn = f['Reward Date'] ? todoRewardLine({ due_date: f['Reward Date'], available_days: f['Reward Days'] || 0 }, today) : '';
+        return '<div style="padding:12px 0;border-top:0.5px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><b>' + escapeHtml(b.bookie) + ' ' + escapeHtml(b.account) + '</b> — ' + escapeHtml(f.Offer || '') + rewardLn + '</div><div style="display:flex;gap:6px"><button class="add-btn" onclick="casinoAddRow(' + b.id + ", 'open', refreshCasinoHandover)\">Add Row</button>" + casinoRewardBtn2(b, 'refreshCasinoHandover') + '</div></div>' +
+          '<table style="margin-top:8px;font-size:13px"><thead><tr><th>Row</th><th class="r">Wager start</th><th class="r">Wager finish</th><th class="r">Bonus start</th><th class="r">Bonus finish</th></tr></thead><tbody>' +
+          rows.map((r, i) => '<tr><td>' + (i + 1) + '</td>' + CASINO_BALANCE_KEYS.map(k => cell(b.id, i, r, k)).join('') + '</tr>').join('') + '</tbody></table></div>';
+      }).join('') + '</div>';
+  } catch (e) { el.style.display = 'none'; }
+}
+function casinoRewardBtn2(b, refreshName) {
   const rd = b.fields && b.fields['Reward Date'];
   const label = rd ? 'Reward ' + new Date(rd + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + (b.fields['Reward Days'] ? ' · ' + b.fields['Reward Days'] + 'd' : '') : 'Reward';
   return '<button class="add-btn" onclick="casinoSetReward(' + b.id + ", '" + (rd || '') + "', " + (b.fields['Reward Days'] || 0) + ', ' + refreshName + ')" title="Set the date this offer reward is credited and how long it stays available. A To Do reminder is created for Buzzer and Assistant.">' + label + '</button>';
@@ -10691,6 +10739,7 @@ function selectBtOpenTab(betType) {
 }
 
 async function loadBtOpenTable() {
+  renderCasinoHandedOver('bt-open-handover', btOpenState.betType);
   const tableWrap = document.getElementById('bt-open-table-wrap');
   tableWrap.innerHTML = '<div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div>';
   try {
@@ -10702,7 +10751,7 @@ async function loadBtOpenTable() {
     let fieldKeys = [];
     bets.forEach(b => { Object.keys(b.fields||{}).forEach(k => { if (!fieldKeys.includes(k)) fieldKeys.push(k); }); });
     if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') {
-      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days'].includes(k));
+      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days', 'Handed Over'].includes(k));
       const presentOrdered2 = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered2.length) {
         const firstIdx2 = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
