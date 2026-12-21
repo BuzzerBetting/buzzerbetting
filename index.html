@@ -9773,12 +9773,13 @@ function renderBtDetailTable(bets) {
   const isBackLay = btDetailType === 'Back & Lay';
   const accountIdHeader = isBackLay ? '<th>Bookie ID</th><th>Exchange ID</th>' : '<th>Account ID</th>';
   let html = `<table class="dt" style="min-width:720px"><thead style="position:sticky;top:0;z-index:2;background:var(--surface)"><tr>
-    <th>Date</th>${showNotesCol?'<th>Notes</th>':''}${showResultCol?(isCasinoPg?'<th>Status</th>':'<th>Result</th>'):''}${accountIdHeader}${fieldKeys.map(k=>`<th${colClass(k)}>${escapeHtml(k)}</th>`).join('')}<th class="r">P/L</th>${isCasinoPg?'<th>Finished</th>':''}<th></th>
+    ${isCasinoPg?'<th></th>':''}<th>Date</th>${showNotesCol?'<th>Notes</th>':''}${showResultCol?(isCasinoPg?'<th>Status</th>':'<th>Result</th>'):''}${accountIdHeader}${fieldKeys.map(k=>`<th${colClass(k)}>${escapeHtml(k)}</th>`).join('')}<th class="r">P/L</th>${isCasinoPg?'<th>Finished</th>':''}<th></th>
   </tr></thead><tbody>`;
   bets.forEach(b => {
     const resColor = b.result==='won'?'var(--green)':b.result==='lost'?'var(--red)':b.result==='placed'?'var(--blue)':b.result==='void'?'var(--text3)':'var(--amber)';
     const isCasinoInProgress = isCasinoBet(b) && b.result === 'open';
     html += `<tr${isCasinoInProgress ? ' style="background:var(--amber-bg)"' : ''}>
+      ${isCasinoBet(b) ? '<td>' + (CASINO_BET_REG[b.id] = b, casinoCopyBtn(b, 'fetchBtDetailPage')) + '</td>' : ''}
       <td>${formatLedgerDate(b.date)}</td>
       ${showNotesCol ? `<td>${b.has_note
         ? `<span style="cursor:pointer;color:var(--brand);text-decoration:underline dotted;text-underline-offset:3px;font-size:12px" onclick="displayBetNote(${b.id})">Display note</span>`
@@ -9831,7 +9832,7 @@ function renderBtDetailTable(bets) {
         ${grosvenorExtraLegBtn(b.id, b.bet_type, b.fields, 'fetchBtDetailPage')}
       </td>
     </tr>`;
-    if (isCasinoBet(b)) html += casinoSubRowsHtml(b, fieldKeys, 1 + (showNotesCol ? 1 : 0) + (showResultCol ? 1 : 0) + (isBackLay ? 2 : 1), 'fetchBtDetailPage', 0);
+    if (isCasinoBet(b)) html += casinoSubRowsHtml(b, fieldKeys, 2 + (showNotesCol ? 1 : 0) + (showResultCol ? 1 : 0) + (isBackLay ? 2 : 1), 'fetchBtDetailPage', 0);
   });
   html += '</tbody></table>';
 
@@ -10449,7 +10450,7 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
 let CASINO_BET_REG = {};
 function casinoRewardBtn(b, refreshName) {
   CASINO_BET_REG[b.id] = b;
-  return casinoCopyBtn(b, refreshName) + casinoRewardBtnInner(b, refreshName);
+  return casinoRewardBtnInner(b, refreshName);
 }
 function casinoRewardBtnInner(b, refreshName) {
   if (b.bet_type === 'Casino (Personal)' && CURRENT_USER_ROLE === 'admin') return casinoNoteBtn(b, refreshName) + casinoHandoverBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);
@@ -10471,7 +10472,7 @@ async function casinoSetFinished(betId, on, refreshFn) {
 }
 // Copy offer (2026-12-21): same offer name, bookie, EV, note, row count and reward dates; balances blank; pick the new account.
 function casinoCopyBtn(b, refreshName) {
-  return '<button class="add-btn" onclick="casinoCopyOffer(' + b.id + ', ' + refreshName + ')" title="Copy this offer (name, bookie, EV, note, rows, reward dates) onto another account"><i class="ti ti-copy"></i> Copy offer</button>';
+  return '<button class="add-btn" onclick="casinoCopyOffer(' + b.id + ', ' + refreshName + ')" title="Copy this offer (name, bookie, EV, note, rows, reward dates) onto another account" style="padding:2px 6px"><i class="ti ti-copy"></i></button>';
 }
 async function casinoCopyOffer(betId, refreshFn) {
   const src = CASINO_BET_REG[betId];
@@ -10891,10 +10892,11 @@ async function loadBtOpenTable() {
     const colClass = k => colIsNumeric[k] ? ' class="r"' : '';
 
     let html = `<table class="dt" style="min-width:720px"><thead style="position:sticky;top:0;z-index:2;background:var(--surface)"><tr>
-      <th>Date</th><th>Account ID</th>${fieldKeys.map(k=>`<th${colClass(k)}>${escapeHtml(k)}</th>`).join('')}${(btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') ? '<th>Finished</th>' : ''}<th></th><th></th>
+      ${(btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') ? '<th></th>' : ''}<th>Date</th><th>Account ID</th>${fieldKeys.map(k=>`<th${colClass(k)}>${escapeHtml(k)}</th>`).join('')}${(btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') ? '<th>Finished</th>' : ''}<th></th><th></th>
     </tr></thead><tbody>`;
     bets.forEach(b => {
       html += `<tr>
+        ${isCasinoBet(b) ? '<td>' + (CASINO_BET_REG[b.id] = b, casinoCopyBtn(b, 'loadBtOpenTabs')) + '</td>' : ''}
         <td>${formatLedgerDate(b.date)}</td>
         <td>${formatAccountCode(b, 'loadBtOpenTabs')}</td>
         ${fieldKeys.map(k=>{
@@ -10918,7 +10920,7 @@ async function loadBtOpenTable() {
         <td>${isCasinoBet(b) ? '' : `<button class="add-btn" onclick="${btOpenState.betType === 'Back & Lay' ? `openBtSettleBackLayModal(${b.id}, loadBtOpenTabs)` : `openBtSettleModal(${b.id}, 'open', null, loadBtOpenTabs, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${btOpenState.betType.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})`}">Settle</button>`}</td>
         <td>${grosvenorExtraLegBtn(b.id, btOpenState.betType, b.fields, 'loadBtOpenTabs')}${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, 'open', loadBtOpenTabs)" title="Add another balance row to this offer">Add Row</button>${casinoRewardBtn(b, 'loadBtOpenTabs')}` : ''}</td>
       </tr>`;
-      if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') html += casinoSubRowsHtml(b, fieldKeys, 2, 'loadBtOpenTabs', 1);
+      if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') html += casinoSubRowsHtml(b, fieldKeys, 3, 'loadBtOpenTabs', 1);
     });
     html += '</tbody></table>';
     if (bets.length >= 200) html += `<div style="padding:14px;text-align:center;font-size:12.5px;color:var(--text2)">Showing the first 200 — settle some and refresh to see more.</div>`;
