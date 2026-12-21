@@ -2711,6 +2711,21 @@ router.post('/bets/:id/reward', (req, res) => {
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 
+// POST /api/ledger/bets/:id/casino-note — body { note }. Free-text extra details on a Casino offer (blank clears it).
+router.post('/bets/:id/casino-note', (req, res) => {
+  try {
+    const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(req.params.id);
+    if (!bet) return res.status(404).json({ ok: false, error: 'Bet not found' });
+    if (!isCasinoType(bet.bet_type)) return res.status(400).json({ ok: false, error: 'Only Casino offers have a note' });
+    if (casinoStaffBlocked(req, bet)) return res.status(403).json({ ok: false, error: 'Staff can only edit Assistant sheets or offers handed over to them.' });
+    const note = String((req.body || {}).note || '').trim().slice(0, 1000);
+    const fields = JSON.parse(bet.fields);
+    if (note) fields['Offer Note'] = note; else delete fields['Offer Note'];
+    db.prepare(`UPDATE bets SET fields = ? WHERE id = ?`).run(JSON.stringify(fields), bet.id);
+    res.json({ ok: true });
+  } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
 // POST /api/ledger/bets/:id/casino-add-row — one more balance row on a Casino offer (e.g. the next day's free spins).
 // A settled offer is reopened until the new row is filled in.
 router.post('/bets/:id/casino-add-row', (req, res) => {
@@ -3178,7 +3193,11 @@ router.get('/todos', (req, res) => {
     else if (status === 'open') rows = db.prepare(`SELECT * FROM todos WHERE status = 'open' AND (due_date IS NULL OR due_date <= ?) ORDER BY created_at DESC`).all(today);
     else if (status) rows = db.prepare(`SELECT * FROM todos WHERE status = ? ORDER BY created_at DESC`).all(status);
     else rows = db.prepare(`SELECT * FROM todos ORDER BY created_at DESC LIMIT 500`).all();
-    rows.forEach(t => { if (t.kind === 'reward') t.hand = rewardHandState(t.bet_id); });
+    rows.forEach(t => {
+      if (t.kind !== 'reward') return;
+      t.hand = rewardHandState(t.bet_id);
+      try { const b = db.prepare(`SELECT fields FROM bets WHERE id = ?`).get(t.bet_id); t.offer_note = b ? (JSON.parse(b.fields)['Offer Note'] || '') : ''; } catch (e) { t.offer_note = ''; }
+    });
     res.json({ ok: true, todos: rows, today });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });

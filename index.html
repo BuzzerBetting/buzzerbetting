@@ -1193,6 +1193,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <div id="bet-entry-casino-extra-section" style="display:none;margin-top:14px">
         <div style="margin-bottom:14px"><label class="lbl">Balance rows for this offer</label><input type="number" id="bef-casino-rows" min="1" max="31" step="1" value="1" style="max-width:120px">
           <div style="font-size:11.5px;color:var(--text3);margin-top:4px">1 for a normal offer. For free spins credited over several days enter how many (50 FS on 4 days = 4): each row has its own start/finish balances and the offer's P/L adds them all up. More can be added later with Add Row.</div></div>
+        <div style="margin-bottom:14px"><label class="lbl">Note (optional)</label><textarea id="bef-casino-note" rows="2" maxlength="1000" placeholder="Any extra details about this offer" style="width:100%;max-width:480px;padding:10px 12px;border:0.5px solid var(--border);border-radius:var(--radius);font-family:inherit;font-size:14px"></textarea></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;max-width:360px">
           <div><label class="lbl">Reward date (optional)</label><input type="date" id="bef-casino-reward-date"></div>
           <div><label class="lbl">Available for (days)</label><input type="number" id="bef-casino-reward-days" min="1" max="365" step="1" placeholder="e.g. 7"></div>
@@ -4593,6 +4594,10 @@ async function refreshTodoPage() {
 // Reward reminders carry due_date + available_days: show when it is claimable and how long is left.
 function todoYmdFmt(ymd) { return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); }
 function todoDaysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 86400000); }
+function todoNoteIcon(r) {
+  if (!r.offer_note) return '';
+  return '<span style="margin-left:6px;color:var(--blue);cursor:help" title="' + escapeHtml(r.offer_note).replace(/"/g, '&quot;') + '"><i class="ti ti-notes"></i></span>';
+}
 function todoHandTag(r) {
   if (r.kind !== 'reward' || CURRENT_USER_ROLE !== 'staff') return '';
   return r.hand === 'buzzer'
@@ -4622,7 +4627,7 @@ async function renderTodoUpcoming() {
     const isAdmin = CURRENT_USER_ROLE === 'admin';
     el.innerHTML = rows.map(r => '<div style="padding:10px 0;border-bottom:0.5px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:12px">' +
       '<div style="flex:1"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span style="font-size:10px;font-weight:600;text-transform:uppercase;color:var(--blue);border:0.5px solid var(--blue);border-radius:4px;padding:1px 6px">' + (r.kind === 'reward' ? 'Reward' : 'Scheduled') + '</span></div>' +
-      '<div style="font-size:14px">' + escapeHtml(r.note) + '</div>' + todoRewardLine(r, d.today) + todoHandTag(r) + '</div>' +
+      '<div style="font-size:14px">' + escapeHtml(r.note) + todoNoteIcon(r) + '</div>' + todoRewardLine(r, d.today) + todoHandTag(r) + '</div>' +
       (isAdmin ? '<div style="flex-shrink:0"><button class="add-btn" onclick="deleteTodo(' + r.id + ')" style="color:var(--red);border-color:var(--red)">Cancel</button></div>' : '') + '</div>').join('');
   } catch (e) { el.innerHTML = '<div style="color:var(--red);font-size:13px">Could not load.</div>'; }
 }
@@ -4642,7 +4647,7 @@ async function renderTodoOpen() {
           <span style="font-size:10px;font-weight:600;text-transform:uppercase;color:${urgencyColor[r.urgency]};border:0.5px solid ${urgencyColor[r.urgency]};border-radius:4px;padding:1px 6px">${urgencyLabel[r.urgency]}</span>
           <span style="font-size:11px;color:var(--text3)">${formatLedgerDate(r.created_at)}</span>
         </div>
-        <div style="font-size:14px">${escapeHtml(r.note)}</div>${todoRewardLine(r, todayYmd)}${todoHandTag(r)}
+        <div style="font-size:14px">${escapeHtml(r.note)}${todoNoteIcon(r)}</div>${todoRewardLine(r, todayYmd)}${todoHandTag(r)}
       </div>
       ${!isAdmin ? `<div style="display:flex;gap:6px;flex-shrink:0">
         <button class="add-btn" onclick="completeTodo(${r.id})" style="color:var(--green);border-color:var(--green)"><i class="ti ti-check"></i> Done</button>
@@ -4931,7 +4936,7 @@ function selectBetType(type, label) {
   document.getElementById('bet-entry-total-wrap').style.display = (cfg.layout === 'balance' && !cfg.hasStake) ? 'none' : 'block';
   document.getElementById('bet-entry-casino-extra-section').style.display = cfg.casinoExtraAccounts ? 'block' : 'none';
   document.getElementById('bet-entry-casino-extra-accounts').innerHTML = '';
-  { const rb = document.getElementById('bef-casino-rows'); if (rb) rb.value = 1; const rd = document.getElementById('bef-casino-reward-date'); if (rd) rd.value = ''; const rn = document.getElementById('bef-casino-reward-days'); if (rn) rn.value = ''; }
+  { const rb = document.getElementById('bef-casino-rows'); if (rb) rb.value = 1; const rd = document.getElementById('bef-casino-reward-date'); if (rd) rd.value = ''; const rn = document.getElementById('bef-casino-reward-days'); if (rn) rn.value = ''; const nt = document.getElementById('bef-casino-note'); if (nt) nt.value = ''; }
   casinoExtraAccountId = 0;
 
   const fieldsWrap = document.getElementById('bet-entry-fields');
@@ -5849,6 +5854,7 @@ async function submitBetEntry() {
   if (cfg.casinoExtraAccounts) {
     CASINO_BALANCE_KEYS.forEach(k => { if (!(k in fields)) fields[k] = null; });
     const casinoRowsN = Math.max(1, Math.min(31, parseInt((document.getElementById('bef-casino-rows') || {}).value, 10) || 1));
+    { const nv = ((document.getElementById('bef-casino-note') || {}).value || '').trim(); if (nv) fields['Offer Note'] = nv; }
     { const rdate = (document.getElementById('bef-casino-reward-date') || {}).value; const rdays = parseInt((document.getElementById('bef-casino-reward-days') || {}).value, 10) || 0;
       if (rdate) { fields['Reward Date'] = rdate; if (rdays > 0) fields['Reward Days'] = rdays; } }
     if (casinoRowsN > 1) {
@@ -9689,7 +9695,7 @@ async function fetchBtDetailPage() {
     // position it originally occupied — every other column stays exactly where discovery
     // put it.
     if (btDetailType === 'Casino' || btDetailType === 'Casino (Personal)') {
-      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days', 'Handed Over'].includes(k));
+      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days', 'Handed Over', 'Offer Note'].includes(k));
       const presentOrdered = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered.length) {
         const firstIdx = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
@@ -10434,8 +10440,22 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
   }).join('');
 }
 function casinoRewardBtn(b, refreshName) {
-  if (b.bet_type === 'Casino (Personal)' && CURRENT_USER_ROLE === 'admin') return casinoHandoverBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);
-  return casinoRewardBtn2(b, refreshName);
+  if (b.bet_type === 'Casino (Personal)' && CURRENT_USER_ROLE === 'admin') return casinoNoteBtn(b, refreshName) + casinoHandoverBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);
+  return casinoNoteBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);
+}
+function casinoNoteBtn(b, refreshName) {
+  const n = b.fields && b.fields['Offer Note'];
+  return '<button class="add-btn"' + (n ? ' style="color:var(--blue);border-color:var(--blue)"' : '') + ' onclick="casinoEditNote(' + b.id + ", '" + encodeURIComponent(n || '') + "', " + refreshName + ')" title="' + (n ? escapeHtml(n).replace(/"/g, '&quot;') : 'Add a note to this offer') + '"><i class="ti ti-notes"></i></button>';
+}
+async function casinoEditNote(betId, curEnc, refreshFn) {
+  const cur = decodeURIComponent(curEnc || '');
+  const v = prompt('Note for this offer (blank removes it):', cur);
+  if (v === null) return;
+  try {
+    const d = await ledgerApi('bets/' + betId + '/casino-note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: v }) });
+    if (!d.ok) { alert(d.error || 'Could not save the note'); return; }
+    if (refreshFn) refreshFn();
+  } catch (e) { alert('Network error — please try again.'); }
 }
 function casinoHandoverBtn(b, refreshName) {
   const on = !!(b.fields && b.fields['Handed Over']);
@@ -10472,7 +10492,7 @@ async function renderCasinoHandedOver(elId, type) {
         const rows = [f].concat(extra);
         const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
         const rewardLn = f['Reward Date'] ? todoRewardLine({ due_date: f['Reward Date'], available_days: f['Reward Days'] || 0 }, today) : '';
-        return '<div style="padding:12px 0;border-top:0.5px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><b>' + escapeHtml(b.bookie) + ' ' + escapeHtml(b.account) + '</b> — ' + escapeHtml(f.Offer || '') + rewardLn + '</div><div style="display:flex;gap:6px"><button class="add-btn" onclick="casinoAddRow(' + b.id + ", 'open', refreshCasinoHandover)\">Add Row</button>" + '</div></div>' +
+        return '<div style="padding:12px 0;border-top:0.5px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><b>' + escapeHtml(b.bookie) + ' ' + escapeHtml(b.account) + '</b> — ' + escapeHtml(f.Offer || '') + (f['Offer Note'] ? '<div style="font-size:12.5px;color:var(--text2);margin-top:4px;white-space:pre-line">' + escapeHtml(f['Offer Note']) + '</div>' : '') + rewardLn + '</div><div style="display:flex;gap:6px">' + casinoNoteBtn(b, 'refreshCasinoHandover') + '<button class="add-btn" onclick="casinoAddRow(' + b.id + ", 'open', refreshCasinoHandover)\">Add Row</button>" + '</div></div>' +
           '<table style="margin-top:8px;font-size:13px"><thead><tr><th>Row</th><th class="r">Wager start</th><th class="r">Wager finish</th><th class="r">Bonus start</th><th class="r">Bonus finish</th><th>Reward</th></tr></thead><tbody>' +
           rows.map((r, i) => '<tr><td>' + (i + 1) + '</td>' + CASINO_BALANCE_KEYS.map(k => cell(b.id, i, r, k)).join('') + '<td>' + casinoRowRewardBtn(b.id, r, i, 'refreshCasinoHandover') + '</td></tr>').join('') + '</tbody></table></div>';
       }).join('') + '</div>';
@@ -10764,7 +10784,7 @@ async function loadBtOpenTable() {
     let fieldKeys = [];
     bets.forEach(b => { Object.keys(b.fields||{}).forEach(k => { if (!fieldKeys.includes(k)) fieldKeys.push(k); }); });
     if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') {
-      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days', 'Handed Over'].includes(k));
+      fieldKeys = fieldKeys.filter(k => !['Rows', 'Extra Rows', 'Reward Date', 'Reward Days', 'Handed Over', 'Offer Note'].includes(k));
       const presentOrdered2 = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered2.length) {
         const firstIdx2 = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
