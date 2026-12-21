@@ -1189,6 +1189,8 @@ tr.ba-placed > td{background:var(--green-bg) !important}
         <div style="font-size:18px;font-weight:600" id="bet-entry-balance-pl-value">—</div>
       </div>
       <div id="bet-entry-casino-extra-section" style="display:none;margin-top:14px">
+        <div style="margin-bottom:14px"><label class="lbl">Balance rows for this offer</label><input type="number" id="bef-casino-rows" min="1" max="31" step="1" value="1" style="max-width:120px">
+          <div style="font-size:11.5px;color:var(--text3);margin-top:4px">1 for a normal offer. For free spins credited over several days enter how many (50 FS on 4 days = 4): each row has its own start/finish balances and the offer's P/L adds them all up. More can be added later with Add Row.</div></div>
         <div class="lbl" style="margin-bottom:8px">Additional accounts on this offer (up to 4) — same Bookie, Offer and EV, results filled in later</div>
         <div id="bet-entry-casino-extra-accounts"></div>
         <button class="add-btn" id="bet-entry-casino-extra-add-btn" onclick="addCasinoExtraAccountRow()"><i class="ti ti-plus"></i> Add account</button>
@@ -4878,6 +4880,7 @@ function selectBetType(type, label) {
   document.getElementById('bet-entry-total-wrap').style.display = (cfg.layout === 'balance' && !cfg.hasStake) ? 'none' : 'block';
   document.getElementById('bet-entry-casino-extra-section').style.display = cfg.casinoExtraAccounts ? 'block' : 'none';
   document.getElementById('bet-entry-casino-extra-accounts').innerHTML = '';
+  { const rb = document.getElementById('bef-casino-rows'); if (rb) rb.value = 1; }
   casinoExtraAccountId = 0;
 
   const fieldsWrap = document.getElementById('bet-entry-fields');
@@ -5794,6 +5797,11 @@ async function submitBetEntry() {
 
   if (cfg.casinoExtraAccounts) {
     CASINO_BALANCE_KEYS.forEach(k => { if (!(k in fields)) fields[k] = null; });
+    const casinoRowsN = Math.max(1, Math.min(31, parseInt((document.getElementById('bef-casino-rows') || {}).value, 10) || 1));
+    if (casinoRowsN > 1) {
+      fields['Rows'] = casinoRowsN;
+      fields['Extra Rows'] = Array.from({ length: casinoRowsN - 1 }, () => Object.fromEntries(CASINO_BALANCE_KEYS.map(k => [k, null])));
+    }
     const extraAccountIds = [...document.querySelectorAll('#bet-entry-casino-extra-accounts .casino-extra-account')]
       .map(el => el.value).filter(Boolean);
     const allAccountIds = [legs[0].account_id, ...extraAccountIds];
@@ -9627,6 +9635,7 @@ async function fetchBtDetailPage() {
     // position it originally occupied — every other column stays exactly where discovery
     // put it.
     if (btDetailType === 'Casino' || btDetailType === 'Casino (Personal)') {
+      fieldKeys = fieldKeys.filter(k => k !== 'Rows' && k !== 'Extra Rows');
       const presentOrdered = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered.length) {
         const firstIdx = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
@@ -9706,7 +9715,7 @@ function renderBtDetailTable(bets) {
     const isCasinoInProgress = (b.bet_type === 'Casino' || b.bet_type === 'Casino (Personal)') && (
       b.fields['Bonus Starting Balance'] === undefined || b.fields['Bonus Starting Balance'] === null ||
       b.fields['Bonus Finish Balance'] === undefined || b.fields['Bonus Finish Balance'] === null
-    );
+    ) || casinoRowsIncomplete(b.fields);
     html += `<tr${isCasinoInProgress ? ' style="background:var(--amber-bg)"' : ''}>
       <td>${formatLedgerDate(b.date)}</td>
       ${showNotesCol ? `<td>${b.has_note
@@ -9750,6 +9759,7 @@ function renderBtDetailTable(bets) {
       }).join('')}
       <td class="r" style="color:${(b.pl||0)>=0?'var(--green)':'var(--red)'}">${(b.pl||0)>=0?'+':'-'}£${Math.abs(b.pl||0).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
       <td style="white-space:nowrap;display:flex;gap:6px">
+        ${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, '${b.result}', fetchBtDetailPage)" title="Add another balance row to this offer (e.g. the next day's free spins)">Add Row</button>` : ''}
         ${isBackLay ? `<button class="add-btn" onclick="openBtSettleBackLayModal(${b.id}, fetchBtDetailPage)">${b.result==='open'?'Settle':'Override'}</button>`
           : BET_TYPE_CONFIG[b.bet_type]?.winningsBasedPL ? `<button class="add-btn" onclick="deleteBetDirect(${b.id}, fetchBtDetailPage)" style="color:var(--red);border-color:var(--red)">Delete</button>` : `<button class="add-btn" onclick="openBtSettleModal(${b.id}, '${b.result}', ${b.pl||0}, fetchBtDetailPage, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${b.bet_type.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})">${b.result==='open'?'Settle':'Override'}</button>`}
         ${b.result==='open' && isBackLay ? `<button class="add-btn" onclick="openBtAddAccountBackLayModal(${b.id})">Add account</button>` : ''}
@@ -9758,6 +9768,7 @@ function renderBtDetailTable(bets) {
         ${grosvenorExtraLegBtn(b.id, b.bet_type, b.fields, 'fetchBtDetailPage')}
       </td>
     </tr>`;
+    if (isCasinoBet(b)) html += casinoSubRowsHtml(b, fieldKeys, 1 + (showNotesCol ? 1 : 0) + (showResultCol ? 1 : 0) + (isBackLay ? 2 : 1), 'fetchBtDetailPage', 0);
   });
   html += '</tbody></table>';
 
@@ -10338,13 +10349,51 @@ const CASINO_COLUMN_ORDER = ['Bookie', 'Offer', 'EV', ...CASINO_BALANCE_KEYS];
 // Quick inline correction for any of Casino's four balance fields — Total P/L is
 // recomputed from the resulting figures, and any linked account balance is properly
 // adjusted to match.
-async function editCasinoBalanceField(betId, fieldKey, currentValue, refreshFn) {
-  const input = prompt(`Correct "${fieldKey}" — Total P/L will be recalculated to match:`, currentValue);
+// Multi-row Casino offers (2026-12-21): extra balance rows sit under the offer row; the offer's P/L adds every row up.
+function isCasinoBet(b) { return b && (b.bet_type === 'Casino' || b.bet_type === 'Casino (Personal)'); }
+function casinoRowDone(r) {
+  const n = k => typeof (r || {})[k] === 'number';
+  return (n('Wager Starting Balance') && n('Wager Finish Balance')) || (n('Bonus Starting Balance') && n('Bonus Finish Balance'));
+}
+function casinoRowsIncomplete(fields) {
+  const extra = Array.isArray(fields && fields['Extra Rows']) ? fields['Extra Rows'] : [];
+  return extra.some(r => !casinoRowDone(r));
+}
+function casinoRowPl(r) { r = r || {}; return (r['Wager Finish Balance'] || 0) - (r['Wager Starting Balance'] || 0) + (r['Bonus Finish Balance'] || 0) - (r['Bonus Starting Balance'] || 0); }
+// leadBlank = how many cells sit before the field columns (Date/Notes/Result/Account ID differ between the two tables)
+function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
+  const extra = Array.isArray(b.fields && b.fields['Extra Rows']) ? b.fields['Extra Rows'] : [];
+  return extra.map((r, i) => {
+    r = r || {};
+    const row = i + 1;
+    const cells = fieldKeys.map(k => {
+      if (k === 'Bookie') return '<td style="color:var(--text3);font-size:12px">↳ Row ' + (row + 1) + '</td>';
+      if (!CASINO_BALANCE_KEYS.includes(k)) return '<td></td>';
+      const v = r[k];
+      const blank = v === undefined || v === null;
+      const disp = blank ? '<i class="ti ti-plus" style="color:var(--text3)"></i>' : formatBetField(k, v);
+      return '<td class="r"><span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="editCasinoBalanceField(' + b.id + ", '" + k + "', " + (v || 0) + ', ' + refreshName + ', ' + row + ')" title="' + (blank ? 'Click to add a value' : 'Click to amend') + '">' + disp + '</span></td>';
+    }).join('');
+    const rp = casinoRowDone(r) ? casinoRowPl(r) : null;
+    const plTd = '<td class="r" style="font-size:12px;color:' + (rp == null ? 'var(--text3)' : rp >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (rp == null ? '—' : (rp >= 0 ? '+' : '-') + '£' + Math.abs(rp).toFixed(2)) + '</td>';
+    return '<tr style="background:var(--surface2)">' + '<td></td>'.repeat(leadBlank) + cells + (trailBlank === 1 ? '<td></td>' : plTd) + '<td></td>' + '</tr>';
+  }).join('');
+}
+async function casinoAddRow(betId, result, refreshFn) {
+  if (result !== 'open' && !confirm('This offer is settled. Adding a row reopens it (its P/L comes off the account) until the new row is filled in. Continue?')) return;
+  try {
+    const d = await ledgerApi('bets/' + betId + '/casino-add-row', { method: 'POST' });
+    if (!d.ok) { alert(d.error || 'Could not add a row'); return; }
+    if (refreshFn) refreshFn();
+  } catch (e) { alert('Network error — please try again.'); }
+}
+async function editCasinoBalanceField(betId, fieldKey, currentValue, refreshFn, row) {
+  const input = prompt(`Correct "${fieldKey}"${row ? ' (row ' + (row + 1) + ')' : ''} — Total P/L will be recalculated to match:`, currentValue);
   if (input === null) return;
   const newValue = parseFloat(input);
   if (isNaN(newValue)) { alert('Enter a valid number.'); return; }
   try {
-    const d = await ledgerApi('bets/'+betId+'/casino-balance', { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ [fieldKey]: newValue }) });
+    const d = await ledgerApi('bets/'+betId+'/casino-balance', { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ [fieldKey]: newValue, row: row || 0 }) });
     if (!d.ok) { alert(d.error || 'Failed to update'); return; }
     if (refreshFn) refreshFn();
   } catch (e) { alert('Network error — please try again.'); }
@@ -10588,6 +10637,7 @@ async function loadBtOpenTable() {
     let fieldKeys = [];
     bets.forEach(b => { Object.keys(b.fields||{}).forEach(k => { if (!fieldKeys.includes(k)) fieldKeys.push(k); }); });
     if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') {
+      fieldKeys = fieldKeys.filter(k => k !== 'Rows' && k !== 'Extra Rows');
       const presentOrdered2 = CASINO_COLUMN_ORDER.filter(k => fieldKeys.includes(k));
       if (presentOrdered2.length) {
         const firstIdx2 = fieldKeys.findIndex(k => CASINO_COLUMN_ORDER.includes(k));
@@ -10629,8 +10679,9 @@ async function loadBtOpenTable() {
           return `<td${colClass(k)}><span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="editBetFieldGeneric(${b.id}, '${k.replace(/'/g,"\\'")}', '${String(promptVal).replace(/\\/g,'\\\\').replace(/'/g,"\\'")}', loadBtOpenTabs)" title="Click to amend">${cellContent || '<i class="ti ti-plus" style="color:var(--text3)"></i>'}</span></td>`;
         }).join('')}
         <td><button class="add-btn" onclick="${btOpenState.betType === 'Back & Lay' ? `openBtSettleBackLayModal(${b.id}, loadBtOpenTabs)` : `openBtSettleModal(${b.id}, 'open', null, loadBtOpenTabs, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${btOpenState.betType.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})`}">Settle</button></td>
-        <td>${grosvenorExtraLegBtn(b.id, btOpenState.betType, b.fields, 'loadBtOpenTabs')}</td>
+        <td>${grosvenorExtraLegBtn(b.id, btOpenState.betType, b.fields, 'loadBtOpenTabs')}${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, 'open', loadBtOpenTabs)" title="Add another balance row to this offer">Add Row</button>` : ''}</td>
       </tr>`;
+      if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') html += casinoSubRowsHtml(b, fieldKeys, 2, 'loadBtOpenTabs', 1);
     });
     html += '</tbody></table>';
     if (bets.length >= 200) html += `<div style="padding:14px;text-align:center;font-size:12.5px;color:var(--text2)">Showing the first 200 — settle some and refresh to see more.</div>`;

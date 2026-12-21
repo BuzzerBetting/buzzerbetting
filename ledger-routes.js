@@ -2565,70 +2565,104 @@ router.patch('/bets/:id/stake', (req, res) => {
 // fields (Wager/Bonus Starting/Finish Balance). Total P/L is recomputed from the four
 // values, and any linked account balance is properly adjusted to match the new figure.
 const CASINO_BALANCE_KEYS = ['Wager Starting Balance', 'Wager Finish Balance', 'Bonus Starting Balance', 'Bonus Finish Balance'];
+// Multi-row offers (2026-12-21, user: "50 free spins credited 4 days in a row"): fields.Rows = how many balance
+// rows the offer has; row 0 is the usual four fields, rows 1+ live in fields['Extra Rows'] (objects with the same
+// four keys). Offer P/L = sum over every row; the offer only settles once EVERY row has a complete wager or bonus pair.
+function casinoRowList(fields) {
+  const extra = Array.isArray(fields['Extra Rows']) ? fields['Extra Rows'] : [];
+  return [fields, ...extra.map(r => r || {})];
+}
+function casinoRowComplete(r) {
+  const n = k => typeof r[k] === 'number';
+  return (n('Wager Starting Balance') && n('Wager Finish Balance')) || (n('Bonus Starting Balance') && n('Bonus Finish Balance'));
+}
+function casinoOfferPl(fields) {
+  return +casinoRowList(fields).reduce((t, r) => t + ((r['Wager Finish Balance'] || 0) - (r['Wager Starting Balance'] || 0)) + ((r['Bonus Finish Balance'] || 0) - (r['Bonus Starting Balance'] || 0)), 0).toFixed(2);
+}
+// Saves `fields` on the bet and brings its settlement in line: settle when complete, correct a settled one,
+// or reopen a settled one that has just gained an unfinished row. Runs inside a transaction.
+function applyCasinoFields(betId, bet, fields) {
+  const newPl = casinoOfferPl(fields);
+  const complete = casinoRowList(fields).every(casinoRowComplete);
+  const legs = db.prepare(`SELECT * FROM bet_legs WHERE bet_id = ?`).all(betId);
+  const totalLegStake = legs.reduce((s, l) => s + l.stake, 0);
+  const share = leg => totalLegStake > 0 ? leg.stake / totalLegStake : (legs.length ? 1 / legs.length : 0);
+  let newResult = bet.result;
+  if (bet.result !== 'open') {
+    if (complete) {
+      // Already settled and still complete: a correction. Reverse the old P/L, apply the new one.
+      for (const leg of legs) {
+        const newLegPl = +(newPl * share(leg)).toFixed(2);
+        db.prepare(`UPDATE accounts SET balance = balance - ? + ?, updated_at = datetime('now') WHERE id = ?`).run(leg.leg_pl || 0, newLegPl, leg.account_id);
+        db.prepare(`UPDATE bet_legs SET leg_pl = ? WHERE id = ?`).run(newLegPl, leg.id);
+      }
+      newResult = newPl > 0 ? 'won' : newPl < 0 ? 'lost' : 'void';
+    } else {
+      // A new unfinished row on a settled offer: take its P/L back off the account and reopen it.
+      for (const leg of legs) {
+        db.prepare(`UPDATE accounts SET balance = balance - ?, updated_at = datetime('now') WHERE id = ?`).run(leg.leg_pl || 0, leg.account_id);
+        db.prepare(`UPDATE bet_legs SET settled = 0, leg_pl = 0 WHERE id = ?`).run(leg.id);
+      }
+      newResult = 'open';
+      db.prepare(`UPDATE bets SET result = 'open', settled_at = NULL WHERE id = ?`).run(betId);
+    }
+  } else if (complete) {
+    // Real Casino offers can be bonus-only or wager-only, so a row is complete once either pair is filled in
+    // (the other counts as £0); every row of a multi-row offer must be.
+    newResult = newPl > 0 ? 'won' : newPl < 0 ? 'lost' : 'void';
+    for (const leg of legs) {
+      const newLegPl = +(newPl * share(leg)).toFixed(2);
+      db.prepare(`UPDATE accounts SET balance = balance + ?, updated_at = datetime('now') WHERE id = ?`).run(newLegPl, leg.account_id);
+      db.prepare(`UPDATE bet_legs SET settled = 1, leg_pl = ? WHERE id = ?`).run(newLegPl, leg.id);
+    }
+    db.prepare(`UPDATE bets SET result = ?, pl = ?, fields = ?, settled_at = datetime('now') WHERE id = ?`).run(newResult, newPl, JSON.stringify(fields), betId);
+    return { pl: newPl, result: newResult };
+  }
+  db.prepare(`UPDATE bets SET pl = ?, fields = ?, result = ? WHERE id = ?`).run(newPl, JSON.stringify(fields), newResult, betId);
+  return { pl: newPl, result: newResult };
+}
+
+// PATCH /api/ledger/bets/:id/casino-balance — corrects any of the four Casino balance fields (Wager/Bonus
+// Starting/Finish Balance) on row `row` (0 = the offer's own row, the default; 1+ = extra rows).
+// Total P/L is recomputed across every row and the linked account balance adjusted to match.
 router.patch('/bets/:id/casino-balance', (req, res) => {
   const updateBalance = db.transaction((betId, newVals) => {
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
     if (!bet) throw new Error('Bet not found');
     const fields = JSON.parse(bet.fields);
-
-    CASINO_BALANCE_KEYS.forEach(k => { if (newVals[k] !== undefined) fields[k] = newVals[k]; });
-
-    const wagerStart = fields['Wager Starting Balance'] || 0;
-    const wagerEnd = fields['Wager Finish Balance'] || 0;
-    const bonusStart = fields['Bonus Starting Balance'] || 0;
-    const bonusEnd = fields['Bonus Finish Balance'] || 0;
-    const newPl = +(((wagerEnd - wagerStart) + (bonusEnd - bonusStart))).toFixed(2);
-
-    const legs = db.prepare(`SELECT * FROM bet_legs WHERE bet_id = ?`).all(betId);
-    const totalLegStake = legs.reduce((s, l) => s + l.stake, 0);
-    let newResult = bet.result;
-
-    if (bet.result !== 'open') {
-      // Already settled — this is a correction. Reverse the old P/L, apply the new one.
-      for (const leg of legs) {
-        const share = totalLegStake > 0 ? leg.stake / totalLegStake : (legs.length ? 1 / legs.length : 0);
-        const newLegPl = +(newPl * share).toFixed(2);
-        db.prepare(`UPDATE accounts SET balance = balance - ? + ?, updated_at = datetime('now') WHERE id = ?`)
-          .run(leg.leg_pl || 0, newLegPl, leg.account_id);
-        db.prepare(`UPDATE bet_legs SET leg_pl = ? WHERE id = ?`).run(newLegPl, leg.id);
-      }
-    } else {
-      // Real Casino offers can be bonus-only or wager-only — requiring all four
-      // unconditionally left bets with a genuinely untouched pair stuck on Open forever.
-      // Settling once either pair is complete (treating the other, if untouched, as
-      // contributing £0) is the safer failure mode: it can always be corrected later if
-      // the other pair does get filled in, whereas staying stuck open has no path to
-      // self-correct at all.
-      const wagerPairComplete = typeof fields['Wager Starting Balance'] === 'number' && typeof fields['Wager Finish Balance'] === 'number';
-      const bonusPairComplete = typeof fields['Bonus Starting Balance'] === 'number' && typeof fields['Bonus Finish Balance'] === 'number';
-      if (wagerPairComplete || bonusPairComplete) {
-        // All four balance fields are now complete for the first time — this is the actual
-        // moment of settlement. Without this branch the bet stayed on Open forever and its
-        // P/L never reached the account, since the block above only ever ran for bets that
-        // were already settled.
-        newResult = newPl > 0 ? 'won' : newPl < 0 ? 'lost' : 'void';
-        for (const leg of legs) {
-          const share = totalLegStake > 0 ? leg.stake / totalLegStake : (legs.length ? 1 / legs.length : 0);
-          const newLegPl = +(newPl * share).toFixed(2);
-          db.prepare(`UPDATE accounts SET balance = balance + ?, updated_at = datetime('now') WHERE id = ?`)
-            .run(newLegPl, leg.account_id);
-          db.prepare(`UPDATE bet_legs SET settled = 1, leg_pl = ? WHERE id = ?`).run(newLegPl, leg.id);
-        }
-        db.prepare(`UPDATE bets SET result = ?, pl = ?, fields = ?, settled_at = datetime('now') WHERE id = ?`).run(newResult, newPl, JSON.stringify(fields), betId);
-        return { pl: newPl, result: newResult };
-      }
-      // Still genuinely incomplete — save the value, no balance change yet, correctly
-      // matching the original intent (nothing should move until all four are in).
+    const row = parseInt(newVals.row, 10) || 0;
+    let target = fields;
+    if (row > 0) {
+      const extra = Array.isArray(fields['Extra Rows']) ? fields['Extra Rows'] : [];
+      if (row > extra.length) throw new Error('That row does not exist');
+      target = extra[row - 1] = extra[row - 1] || {};
+      fields['Extra Rows'] = extra;
     }
-
-    db.prepare(`UPDATE bets SET pl = ?, fields = ? WHERE id = ?`).run(newPl, JSON.stringify(fields), betId);
-    return { pl: newPl, result: newResult };
+    CASINO_BALANCE_KEYS.forEach(k => { if (newVals[k] !== undefined) target[k] = newVals[k]; });
+    return applyCasinoFields(betId, bet, fields);
   });
-
   try {
     const result = updateBalance(req.params.id, req.body || {});
     res.json({ ok: true, pl: result.pl, result: result.result });
   } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
+// POST /api/ledger/bets/:id/casino-add-row — one more balance row on a Casino offer (e.g. the next day's free spins).
+// A settled offer is reopened until the new row is filled in.
+router.post('/bets/:id/casino-add-row', (req, res) => {
+  const add = db.transaction(betId => {
+    const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
+    if (!bet) throw new Error('Bet not found');
+    if (!isCasinoType(bet.bet_type)) throw new Error('Only Casino offers have balance rows');
+    const fields = JSON.parse(bet.fields);
+    const extra = Array.isArray(fields['Extra Rows']) ? fields['Extra Rows'] : [];
+    extra.push({ 'Wager Starting Balance': null, 'Wager Finish Balance': null, 'Bonus Starting Balance': null, 'Bonus Finish Balance': null });
+    fields['Extra Rows'] = extra;
+    fields['Rows'] = extra.length + 1;
+    return Object.assign(applyCasinoFields(betId, bet, fields), { rows: fields['Rows'] });
+  });
+  try { res.json(Object.assign({ ok: true }, add(req.params.id))); }
+  catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 
 // GET /api/ledger/bets/open-summary — per bet_type counts of open bets, for building the
