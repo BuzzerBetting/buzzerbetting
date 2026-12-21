@@ -5458,6 +5458,9 @@ const FEED_HEALTH_TABLES = [
   ['PricedUp', 'pricedup_boosts'], ['Sky Bet', 'skybet_boosts'], ['Star Sports', 'starsports_boosts'],
   ['ProperBet', 'properbet_boosts'], ['SportingBet', 'sportingbet_boosts'],
   ['DragonBet', 'dragonbet_boosts'], ['Planet Sport Bet', 'planetsportbet_boosts'],
+  // 2026-12-21 (user: "alert for when the bet365 script doesn't seem to have been ran"): darts
+  // session specials / 100+ checkout boosts need fresh Bet365 pages, so warn after 90 daytime minutes.
+  ['Bet365 darts', 'bet365_props', "sport = 'darts'", 90],
 ];
 const FEED_STALE_ACTIVE_MIN = 12 * 60;
 const FEED_NIGHT_START_H = 22, FEED_NIGHT_END_H = 10;
@@ -5474,15 +5477,15 @@ router.get('/feed-health', (req, res) => {
   try {
     const feeds = [];
     const now = Date.now();
-    for (const [name, table] of FEED_HEALTH_TABLES) {
+    for (const [name, table, where, staleMin] of FEED_HEALTH_TABLES) {
       let latest = null;
-      try { latest = db.prepare(`SELECT MAX(scraped_at) AS m FROM ${table}`).get().m; } catch (_) {}
+      try { latest = db.prepare(`SELECT MAX(scraped_at) AS m FROM ${table}${where ? ' WHERE ' + where : ''}`).get().m; } catch (_) {}
       if (!latest) continue;
       const lastMs = new Date(latest).getTime();
       const ageMin = Math.round((now - lastMs) / 60000);
       if (ageMin > 7 * 24 * 60) continue;
       const activeDeadMin = activeMinutesSince(lastMs, now);
-      feeds.push({ name, lastPostAt: latest, ageMin, activeDeadMin, stale: activeDeadMin >= FEED_STALE_ACTIVE_MIN });
+      feeds.push({ name, lastPostAt: latest, ageMin, activeDeadMin, stale: activeDeadMin >= (staleMin || FEED_STALE_ACTIVE_MIN) });
     }
     res.json({ ok: true, feeds });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
