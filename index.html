@@ -2860,6 +2860,16 @@ tr.ba-placed > td{background:var(--green-bg) !important}
     <div class="card"><div style="overflow-x:auto"><table class="dt" style="min-width:1080px"><thead><tr><th>Time</th><th>Match</th><th>Market</th><th>Selection</th><th class="r" title="The AGS (or SOT 1+) fair odds this market's fair was derived from">Source Fair</th><th class="r" title="Betfair Exchange Last Price Matched for the underlying AGS/SOT-1+ market — shown even when BFEX wasn't the winning fair-odds source">BFEX LPM</th><th class="r" title="Betfair Exchange total £ matched for the underlying AGS/SOT-1+ market — £0 means no BFEX liquidity to lean on at all, so the fair shown needs more scrutiny">BFEX traded</th><th class="r">Bet Fair</th><th class="r">Bookie</th><th class="r">Odds</th><th class="r" title="When this row was last priced off a fresh bookmaker fetch (hover for details). Oddschecker and Bet365 prices refresh every scan; Paddy/NetBet/Boyle/etc. prices only when the match is re-priced. Green under 15 min, amber under 60 min, red older.">Checked</th><th class="r">EV%</th><th class="r">✓ / ✗</th></tr></thead><tbody id="ba-watch-body"></tbody></table></div></div>
     <div class="note"><i class="ti ti-info-circle"></i> Pre-lineup early-value sweep — every player in every predicted XI + bench, scored for OTB/Header goal and OTB/Headed SoT value off the Oddschecker/BookieBashing combo fair. SoT-method rows only appear once a match's Bet365 odds are entered on Today's Matches. Tick to mark one valid (turns green, stays put); ✗ removes it. When a match's real lineup is confirmed its rows drop off here and the Calculated +EV tab picks up anything still live.</div>
   </div>
+
+  <!-- panel: Back & Lay (2026-12-21) -->
+  <div id="ba-panel-backlay" class="ba-panel" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <div class="smeta" style="margin:0"><span class="pulse"></span><strong id="ba-bl-count" style="color:var(--green);font-weight:500">—</strong></div>
+      <button onclick="baRefreshActive(this)" style="display:flex;align-items:center;gap:6px;background:var(--surface);color:var(--text2);border:.5px solid var(--border);border-radius:var(--radius);padding:8px 16px;font-size:13px;cursor:pointer;font-family:inherit"><i class="ti ti-refresh"></i> Refresh</button>
+    </div>
+    <div class="card"><div style="overflow-x:auto"><table class="dt" style="min-width:980px"><thead><tr><th>Time</th><th>Match</th><th>Market</th><th>Selection</th><th class="r">Bookie</th><th class="r">Odds</th><th class="r" title="Live best lay on Betfair with the £ available at it">Lay</th><th class="r" title="Profit locked per £100 backed (equal result whether it wins or loses), after Betfair commission at your BFEX account rate">Locked</th><th class="r" title="Largest back stake the best lay can fully cover right now">Max stake</th><th class="r" title="When this row's bookmaker price was last fetched by our scrapers">Checked</th><th class="ba-watch-col">Placed?</th><th></th></tr></thead><tbody id="ba-bl-body"></tbody></table></div></div>
+    <div class="note"><i class="ti ti-info-circle"></i> Back at the bookie, lay the same selection on Betfair, and the profit is locked whatever happens. Only bets locking 5%+ of the stake after commission show, with at least £10 available at the best lay. Amounts traded are ignored (Normal +EV needs them; this tab doesn't). Every Normal +EV bet that clears 5% also shows here. Click B&amp;L to work out the lay and log it to Buzzer &gt; Back &amp; Lay.</div>
+  </div>
 </div>
 
 <!-- MANUAL CALCULATORS -->
@@ -11004,6 +11014,7 @@ function baPlacedBet(edge,idx){
   if(edge==='outliers'){ const r=BA_OUTLIERS_RENDERED[idx]; return r&&{match:r.match,market:r.market,selection:r.selection,bookie:ocBookieName(r.topBook)||r.topBook,odds:r.topPrice,ev:r.pctAboveNext}; }
   // Grosvenor has no fair/EV either — "% above next best" stands in, same as Outliers.
   if(edge==='grosvenor'){ const r=BA_GROSVENOR_RENDERED[idx]; return r&&{match:r.match,market:r.mkt,selection:r.sel,bookie:'Grosvenor',odds:r.odds,ev:r.pct}; }
+  if(edge==='backlay'){ const b=BA_BL_RENDERED[idx]; return b&&{match:b.match,market:b.mkt,selection:b.sel,bookie:ocBookieName(b.bk)||b.bk,odds:b.odds,ev:b.blLockPct}; }
   if(edge==='nfl-td'){ const b=(BA_STUB_SHOWN['nfl-td']||[])[idx]; return b&&{match:b.match,market:b.mkt,selection:b.sel,bookie:ocBookieName(b.bk)||b.bk,odds:b.odds,ev:b.ev}; }
   if(edge==='early'){ const r=BA_EARLY_RENDERED[idx]; return r&&{match:r.match,market:r.mkt,selection:r.sel,bookie:ocBookieName(r.showBk)||r.showBk,odds:r.showOdds,ev:r.showEv}; }
   return null;
@@ -11026,6 +11037,7 @@ function baPlacedRow(match,market,selection){
 function baRerenderPlacedTables(){
   renderOddscheckerEV();
   if(typeof cevLastBets!=='undefined'&&cevLastBets.length)renderEVResults(cevLastBets);
+  if(typeof renderBaBackLay==='function'&&BA_BL_ROWS.length)renderBaBackLay();
   if(typeof renderBaOutliers==='function')renderBaOutliers();
   if(typeof renderBaGrosvenor==='function')renderBaGrosvenor();
   if(typeof renderBaEarly==='function'&&BA_EARLY_ROWS.length)renderBaEarly();
@@ -11264,12 +11276,13 @@ function nevBlBtn(i, b){
   return `<button onclick="openNevBl(${i})" title="Back &amp; lay: profit locked from a £100 back stake at the current lay (${(bfexComm() * 100).toFixed(1)}% commission). Click to ${nevBuzzer() ? 'log one' : 'work out the lay stake'}." style="background:none;border:.5px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;color:${col};line-height:1;margin-right:4px;font-weight:600">${txt}</button>`;
 }
 let NEV_BL = null;
-async function openNevBl(i){
-  const b = ocEvBets[i];
+async function openNevBl(i, fromBl){
+  const b = fromBl ? BA_BL_RENDERED[i] : ocEvBets[i];
   if (!b) return;
+  if (fromBl) Object.assign(NEV_BOOKS, BA_BL_BOOKS);   // the tab's own live books, so the lay/size below match the row
   const key = nevLegKey(b);
   const bookie = ocBookieName(b.bk) || b.bk || '';
-  NEV_BL = { b, key, bookie, stake: 100, odds: Number(b.odds), lay: (nevAdj(b, NEV_BOOKS[key]) || {}).lay || '', laySize: (nevAdj(b, NEV_BOOKS[key]) || {}).laySize, comm: null, acc: '' };
+  NEV_BL = { b, key, bookie, stake: (fromBl && b.blMaxStake > 0 ? Math.max(1, Math.min(100, Math.floor(b.blMaxStake))) : 100), odds: Number(b.odds), lay: (nevAdj(b, NEV_BOOKS[key]) || {}).lay || '', laySize: (nevAdj(b, NEV_BOOKS[key]) || {}).laySize, comm: null, acc: '' };
   let ov = document.getElementById('nevbl-overlay');
   if (!ov) {
     ov = document.createElement('div');
@@ -11529,6 +11542,41 @@ async function submitQuickBl(){
       setTimeout(closeQuickBl, 1400);
     } else { err((d && d.error) || 'Could not log the bet.'); btn.disabled = false; btn.textContent = 'Log bet'; }
   } catch (e) { err('Network error logging the bet.'); btn.disabled = false; btn.textContent = 'Log bet'; }
+}
+// ---- Back & Lay tab (2026-12-21, user: strictly 5%+ locked profit vs the live Betfair lay, £10+ at the lay) ----
+// Server does the work (GET /backlay-bets): every single-Betfair-leg bet in the Normal +EV feeds plus the thin ones
+// Normal +EV never shows, repriced against live lays. Rows are indexed for the same B&L modal Normal +EV uses.
+let BA_BL_ROWS = [], BA_BL_RENDERED = [], BA_BL_BOOKS = {}, BA_BL_UPDATED = null;
+async function loadBaBackLay(){
+  if (!nevBuzzer()) return;
+  try {
+    await loadBfexAcct();
+    const d = await ledgerApi('backlay-bets?comm=' + encodeURIComponent((bfexComm() * 100).toFixed(2)));
+    if (!d || !d.ok) { const c = document.getElementById('ba-bl-count'); if (c) c.textContent = (d && d.error) || 'Could not load Back & Lay bets'; return; }
+    BA_BL_ROWS = d.rows || []; BA_BL_BOOKS = d.books || {}; BA_BL_UPDATED = d.updated;
+    renderBaBackLay();
+  } catch (e) { const c = document.getElementById('ba-bl-count'); if (c) c.textContent = 'Could not load Back & Lay bets'; }
+}
+function renderBaBackLay(){
+  const sb = document.getElementById('ba-bl-body');
+  if (!sb) return;
+  const rows = BA_BL_ROWS.filter(b => !gvKickoffPassed(b.d, b.t) && !nevHideAtPassed(b) && ((typeof baBookEnabled !== 'function') || baBookEnabled(b.bk)));
+  BA_BL_RENDERED = rows;
+  const c = document.getElementById('ba-bl-count');
+  if (c) c.textContent = rows.length + ' back & lay bet' + (rows.length === 1 ? '' : 's') + ' locking 5%+';
+  baOnEdgeRendered('backlay', rows.map(b => ({ match: b.match, market: b.mkt, selection: b.sel, bk: ocBookieName(b.bk), odds: b.odds, ev: b.blLockPct })));
+  sb.innerHTML = '';
+  rows.forEach((b, i) => {
+    const pl = baPlacedRow(b.match, b.mkt, b.sel);
+    const mS = OC_EV_MARKET_BADGE[b.mkt] || 'background:var(--surface2);color:var(--text2)';
+    const tr = document.createElement('tr');
+    if (pl.placed) tr.className = 'ba-placed';
+    const thin = b.blAlsoNormal ? '' : ' <span class="badge" style="background:var(--surface2);color:var(--text3);font-size:10px" title="Not on Normal +EV: too little matched or too few traded prices to call a fair price. Only the lay price is real.">B&amp;L only</span>';
+    const lock = Number(b.blLockPct);
+    tr.innerHTML = `<td style="color:var(--text2)">${b.t || ''}</td><td style="font-weight:500">${b.match || ''}</td><td><span class="badge" style="${mS}">${b.mkt}</span></td><td>${b.sel}${thin}</td><td class="r" style="color:var(--text2);font-size:12px">${escapeHtml(ocBookieName(b.bk) || b.bk || '')}</td><td class="r tn" style="font-weight:500">${Number(b.odds).toFixed(2)}</td><td class="r tn">${Number(b.blLay).toFixed(2)}<div style="font-size:11px;color:var(--text3)">£${Math.round(b.blLaySize).toLocaleString('en-GB')}</div></td><td class="r"><span class="badge" style="background:var(--green-bg);color:var(--green)" title="£${lock.toFixed(2)} locked from a £100 back stake (lay £${Number(b.blLayStake100).toFixed(2)} at ${Number(b.blLay).toFixed(2)})">+${lock.toFixed(1)}%</span></td><td class="r tn" style="color:var(--text2)">£${Math.floor(b.blMaxStake).toLocaleString('en-GB')}</td>${baCheckedCell(baCheckedIso(b, b.bk), baBkChangedNote(b, b.bk))}${pl.watchTd}<td class="r" style="white-space:nowrap">${betLinkBtn(b.url, b.bk)}<button onclick="openNevBl(${i}, true)" title="Back &amp; lay: work out the lay stake and log it to Buzzer > Back &amp; Lay" style="background:none;border:.5px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;color:var(--green);line-height:1;margin-right:4px;font-weight:600">B&amp;L +£${lock.toFixed(2)}</button>${pl.btn('backlay', i)}</td>`;
+    sb.appendChild(tr);
+  });
+  if (!rows.length) sb.innerHTML = '<tr><td colspan="12" style="text-align:center;color:var(--text3);padding:24px;font-size:13px">Nothing locking 5%+ against a £10+ lay right now.</td></tr>';
 }
 function nevHideAtPassed(b){ const t=b&&b.hideAt?Date.parse(b.hideAt):NaN; return !isNaN(t)&&t<=Date.now(); }
 // Selection text repeats across fixtures, so the match is part of the bet's identity.
@@ -18891,6 +18939,7 @@ function baBkChangedNote(row, bk){
 
 const BA_EDGES = [
   { key: 'oc-ev',   label: 'Normal +EV', panel: 'view-oddschecker',  priced: true  },
+  { key: 'backlay', label: 'Back & Lay',      panel: 'ba-panel-backlay',  priced: true  },
   { key: 'bbtracker', label: 'BB Tracker',    panel: 'ba-panel-bbtracker', priced: false },
   { key: 'calc-ev', label: 'Calculated +EV',  panel: 'view-calculated',   priced: true  },
   { key: 'watch',   label: 'Ones to Watch',   panel: 'ba-panel-watch',    priced: true  },
@@ -19040,6 +19089,7 @@ function renderBaTabs(){
   if (!wrap) return;
   wrap.innerHTML = '';
   BA_EDGES.forEach(e => {
+    if (e.key === 'backlay' && !nevBuzzer()) return;   // Buzzer users only (2026-12-21)
     const active = e.key === BA_ACTIVE;
     const n = BA_COUNTS[e.key];
     const b = document.createElement('button');
@@ -19068,7 +19118,7 @@ function baUpdateMenuTag(){
   // rest"), not bets priced against a fair, so they're left out as well.
   // Early Prices is a paper-trade model (2026-10-24) — kept out of the value count for now.
   // Ones to Watch ('watch') left out too (2026-11-01, user request).
-  const NOT_VALUE = new Set(['corners', 'unmatched', 'errors', 'outliers', 'grosvenor', 'early', 'watch', 'bbtracker', 'sharpmulti']);
+  const NOT_VALUE = new Set(['corners', 'unmatched', 'errors', 'outliers', 'grosvenor', 'early', 'watch', 'bbtracker', 'sharpmulti', 'backlay']);
   const corners = BA_COUNTS['corners'] || 0;
   const value = BA_EDGES.reduce((s, e) => s + (NOT_VALUE.has(e.key) ? 0 : (BA_COUNTS[e.key] || 0)), 0);
   el.textContent = (value || corners) ? `${value} value · ${corners} corner` : '—';
@@ -19209,6 +19259,8 @@ function loadBaEdge(key, isPoll){
     loadBaEarly();
   } else if (key === 'bbtracker') {
     loadBaBbTracker();
+  } else if (key === 'backlay') {
+    loadBaBackLay();
   } else {
     loadBaStubFeed(key);
   }

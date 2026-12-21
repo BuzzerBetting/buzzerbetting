@@ -11,6 +11,24 @@ app.use((req, res, next) => {
   next();
 });
 
+// Back & Lay candidates (2026-12-21, user): scanners flag a bet whose only Betfair support is a £10+ best
+// lay (not enough for a Normal +EV fair) with legs[].blArb. Every feed below drops those rows, so
+// Normal +EV, its results log and the Discord poller never see them; only the Back & Lay tab reads them
+// straight from the feed files (ledger-routes /backlay-bets). normalEvLog.readFeeds does the same.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || !req.path.startsWith('/api/') || req.path.startsWith('/api/ledger')) return next();
+  const orig = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      if (body && Array.isArray(body.bets)) {
+        body.bets = body.bets.filter(b => !(b && Array.isArray(b.legs) && b.legs.some(l => l && l.blArb)));
+      }
+    } catch (e) { /* never break a feed over this */ }
+    return orig(body);
+  };
+  next();
+});
+
 // Bet Alerts "Checked" column fallback (2026-11-02). The main feeds (oc-ev, calc-ev, boosts, early
 // prices, outliers, grosvenor) stamp each row's own checkedAt in the scraper. Every other +EV feed
 // is a side scan: userscript books read a boosts table that is replaced in full on each scrape,

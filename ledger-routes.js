@@ -4652,35 +4652,94 @@ const BET_PLACED_WATCH = { Jordan: 'Rafael', Dezpic: 'Russ', Kieran: 'Chester' }
 // back/lay (+ size) for Normal +EV single bets: the Lay column, the B&L button's locked profit and
 // its modal's lay stake. Cached 15s per leg set; at most 120 legs. Every role (Bet Alerts route).
 const BFEX_BOOK_CACHE = new Map();
+// legs: [{key, marketId, selectionId, handicap}] -> { key: {status,inplay,runnerStatus,back,backSize,lay,laySize}|null }, cached 15s.
+async function fetchBfexBooks(legs) {
+  const ck = legs.map(l => l.key).sort().join(',');
+  const hit = BFEX_BOOK_CACHE.get(ck);
+  if (hit && Date.now() - hit.at < 15000) return hit.books;
+  const bf = require('./netlify/functions/betfair-horses');
+  const appKey = process.env.BFEX_APP_KEY;
+  const session = await bf.getCachedSessionToken(appKey);
+  const ids = [...new Set(legs.map(l => l.marketId))];
+  const byMarket = new Map();
+  for (let i = 0; i < ids.length; i += 40) {
+    for (const b of (await bf.bfCall('listMarketBook', { marketIds: ids.slice(i, i + 40), priceProjection: { priceData: ['EX_BEST_OFFERS'] } }, appKey, session)) || []) byMarket.set(b.marketId, b);
+  }
+  const books = {};
+  for (const l of legs) {
+    const b = byMarket.get(l.marketId);
+    const rn = b && (b.runners || []).find(x => x.selectionId === l.selectionId && Number(x.handicap || 0) === l.handicap);
+    if (!b || !rn) { books[l.key] = null; continue; }
+    const back = (rn.ex && rn.ex.availableToBack || [])[0], lay = (rn.ex && rn.ex.availableToLay || [])[0];
+    books[l.key] = { status: b.status, inplay: !!b.inplay, runnerStatus: rn.status,
+      back: back ? back.price : null, backSize: back ? back.size : null, lay: lay ? lay.price : null, laySize: lay ? lay.size : null };
+  }
+  BFEX_BOOK_CACHE.set(ck, { at: Date.now(), books });
+  if (BFEX_BOOK_CACHE.size > 200) BFEX_BOOK_CACHE.delete(BFEX_BOOK_CACHE.keys().next().value);
+  return books;
+}
 router.get('/bet-alert-bfex-book', async (req, res) => {
   try {
     const legs = String(req.query.legs || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 120)
       .map(s => { const [m, sel, h] = s.split(':'); return { key: s, marketId: m, selectionId: Number(sel), handicap: Number(h || 0) }; })
       .filter(l => /^1\.\d+$/.test(l.marketId) && Number.isFinite(l.selectionId));
     if (!legs.length) return res.json({ ok: true, books: {} });
-    const ck = legs.map(l => l.key).sort().join(',');
-    const hit = BFEX_BOOK_CACHE.get(ck);
-    if (hit && Date.now() - hit.at < 15000) return res.json({ ok: true, books: hit.books, cached: true });
-    const bf = require('./netlify/functions/betfair-horses');
-    const appKey = process.env.BFEX_APP_KEY;
-    const session = await bf.getCachedSessionToken(appKey);
-    const ids = [...new Set(legs.map(l => l.marketId))];
-    const byMarket = new Map();
-    for (let i = 0; i < ids.length; i += 40) {
-      for (const b of (await bf.bfCall('listMarketBook', { marketIds: ids.slice(i, i + 40), priceProjection: { priceData: ['EX_BEST_OFFERS'] } }, appKey, session)) || []) byMarket.set(b.marketId, b);
+    res.json({ ok: true, books: await fetchBfexBooks(legs) });
+  } catch (err) { res.json({ ok: false, error: err.message }); }
+});
+
+// GET /api/ledger/backlay-bets?comm=2&min=5&minLay=10 (2026-12-21, user: "Back & Lay" Bet Alerts tab)
+// Every single-Betfair-leg bet any Normal +EV feed currently holds (including the thin ones the feeds flag
+// legs[].blArb, which Normal +EV never shows), priced against the LIVE best lay: back at the bookie, lay the
+// same selection on Betfair, profit locked as a % of the back stake after commission. Amount traded is
+// ignored on purpose; only a lay of at least minLay (£10) at the best price counts. Inverse legs
+// (side:'no') convert the opposing back price into a lay, as the Normal +EV Lay column does; blArb ones skip.
+router.get('/backlay-bets', async (req, res) => {
+  try {
+    const c = Math.min(0.5, Math.max(0, (parseFloat(req.query.comm) || 2) / 100));
+    const minPct = parseFloat(req.query.min); const minLock = Number.isFinite(minPct) ? minPct : 5;
+    const minLayRaw = parseFloat(req.query.minLay); const minLay = Number.isFinite(minLayRaw) ? minLayRaw : 10;
+    const now = Date.now();
+    const rows = [];
+    for (const b of require('./corner-model/normalEvLog').readFeeds({ includeBl: true })) {
+      if (!b || !Array.isArray(b.legs) || b.legs.length !== 1) continue;
+      const l = b.legs[0];
+      if (!l || !/^1\.\d+$/.test(String(l.marketId)) || l.selectionId == null) continue;
+      if (l.side === 'no' && l.blArb) continue;
+      if (!(b.odds > 1)) continue;
+      if (b.hideAt && Date.parse(b.hideAt) <= now) continue;
+      rows.push(b);
     }
+    const keyOf = l => l.marketId + ':' + l.selectionId + ':' + Number(l.handicap || 0);
+    const legs = [...new Map(rows.map(b => [keyOf(b.legs[0]), { key: keyOf(b.legs[0]), marketId: String(b.legs[0].marketId), selectionId: Number(b.legs[0].selectionId), handicap: Number(b.legs[0].handicap || 0) }])).values()];
     const books = {};
-    for (const l of legs) {
-      const b = byMarket.get(l.marketId);
-      const rn = b && (b.runners || []).find(x => x.selectionId === l.selectionId && Number(x.handicap || 0) === l.handicap);
-      if (!b || !rn) { books[l.key] = null; continue; }
-      const back = (rn.ex && rn.ex.availableToBack || [])[0], lay = (rn.ex && rn.ex.availableToLay || [])[0];
-      books[l.key] = { status: b.status, inplay: !!b.inplay, runnerStatus: rn.status,
-        back: back ? back.price : null, backSize: back ? back.size : null, lay: lay ? lay.price : null, laySize: lay ? lay.size : null };
+    for (let i = 0; i < legs.length; i += 120) Object.assign(books, await fetchBfexBooks(legs.slice(i, i + 120)));
+    const best = new Map();
+    for (const b of rows) {
+      const k = keyOf(b.legs[0]);
+      const bk = books[k];
+      if (!bk || bk.inplay || bk.status !== 'OPEN' || bk.runnerStatus !== 'ACTIVE') continue;
+      let lay = bk.lay, size = bk.laySize;
+      if (b.legs[0].side === 'no') {
+        const p = Number(bk.back);
+        if (!(p > 1.01)) continue;
+        lay = +(p / (p - 1)).toFixed(3); size = bk.backSize > 0 ? bk.backSize * (p - 1) : null;
+      }
+      if (!(lay > 1) || !(size >= minLay)) continue;
+      const odds = Number(b.odds);
+      const layStake100 = 100 * odds / (lay - c);
+      const profit100 = layStake100 * (1 - c) - 100;
+      if (!(profit100 >= minLock)) continue;
+      const maxStake = size * (lay - c) / odds;   // back stake the best lay can fully hedge
+      const row = Object.assign({}, b, { blLay: lay, blLaySize: Math.round(size * 100) / 100, blLockPct: Math.round(profit100 * 100) / 100,
+        blLayStake100: Math.round(layStake100 * 100) / 100, blMaxStake: Math.round(maxStake * 100) / 100,
+        blAlsoNormal: !(b.legs[0].blArb), blKey: k });
+      const id = [b.match, b.mkt, b.sel].map(x => String(x || '').toLowerCase()).join('|') + '|' + k;
+      const cur = best.get(id);
+      if (!cur || row.blLockPct > cur.blLockPct) best.set(id, row);
     }
-    BFEX_BOOK_CACHE.set(ck, { at: Date.now(), books });
-    if (BFEX_BOOK_CACHE.size > 200) BFEX_BOOK_CACHE.delete(BFEX_BOOK_CACHE.keys().next().value);
-    res.json({ ok: true, books });
+    const out = [...best.values()].sort((a, b) => b.blLockPct - a.blLockPct);
+    res.json({ ok: true, comm: c, minLock, minLay, rows: out, books, updated: new Date().toISOString() });
   } catch (err) { res.json({ ok: false, error: err.message }); }
 });
 
