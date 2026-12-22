@@ -10450,7 +10450,20 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
 let CASINO_BET_REG = {};
 function casinoRewardBtn(b, refreshName) {
   CASINO_BET_REG[b.id] = b;
-  return casinoRewardBtnInner(b, refreshName);
+  return casinoRewardBtnInner(b, refreshName) + casinoDeleteOfferBtn(b.id, refreshName);
+}
+// Deletes the whole offer, every row included (rows have their own cross).
+function casinoDeleteOfferBtn(betId, refreshName) {
+  return '<button class="add-btn" style="padding:2px 8px;color:var(--red);border-color:var(--red)" onclick="casinoDeleteOffer(' + betId + ', ' + refreshName + ')" title="Delete the whole offer"><i class="ti ti-trash"></i></button>';
+}
+async function casinoDeleteOffer(betId, refreshFn) {
+  const f = (CASINO_BET_REG[betId] || {}).fields || {};
+  if (!confirm('Delete the whole offer' + (f.Offer ? ' "' + f.Offer + '"' : '') + '? All its rows and reminders are removed and its P/L comes off the account. Cannot be undone.')) return;
+  try {
+    const d = await ledgerApi('bets/' + betId, { method: 'DELETE' });
+    if (!d.ok) { alert(d.error || 'Failed to delete'); return; }
+    if (refreshFn) refreshFn();
+  } catch (e) { alert('Network error — please try again.'); }
 }
 function casinoRewardBtnInner(b, refreshName) {
   if (b.bet_type === 'Casino (Personal)' && CURRENT_USER_ROLE === 'admin') return casinoNoteBtn(b, refreshName) + casinoHandoverBtn(b, refreshName) + casinoRewardBtn2(b, refreshName);

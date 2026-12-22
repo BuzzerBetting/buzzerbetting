@@ -2424,9 +2424,13 @@ router.delete('/bets/:id', (req, res) => {
     const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
     if (!bet) throw new Error('Bet not found');
     const legs = db.prepare(`SELECT * FROM bet_legs WHERE bet_id = ?`).all(betId);
+    // Casino offers never deduct a stake but do apply their running P/L while still open, so deleting one
+    // (open or finished) takes leg_pl back off the account.
+    const casino = isCasinoType(bet.bet_type);
+    if (casino && req.userRole === 'staff' && getBetTypeGroup(bet.bet_type) === 'buzzer') throw new Error('Only Buzzer can delete a Buzzer offer.');
     const freeBet = hasNoRealStake(bet.bet_type, bet.fields);
     for (const leg of legs) {
-      if (bet.result === 'open') {
+      if (bet.result === 'open' && !casino) {
         if (!freeBet) {
           db.prepare(`UPDATE accounts SET balance = balance + ?, updated_at = datetime('now') WHERE id = ?`)
             .run(legCommitted(leg), leg.account_id);
@@ -2438,6 +2442,7 @@ router.delete('/bets/:id', (req, res) => {
     }
     db.prepare(`DELETE FROM bet_legs WHERE bet_id = ?`).run(betId);
     db.prepare(`DELETE FROM bets WHERE id = ?`).run(betId);
+    if (casino) db.prepare(`DELETE FROM todos WHERE kind = 'reward' AND bet_id = ? AND status = 'open'`).run(betId);
   });
 
   try {
