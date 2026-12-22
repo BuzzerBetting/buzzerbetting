@@ -2744,6 +2744,32 @@ router.post('/bets/:id/casino-add-row', (req, res) => {
   catch (err) { res.status(400).json({ ok: false, error: err.message }); }
 });
 
+// POST /api/ledger/bets/:id/casino-delete-row — body { row } (1+ = Extra Rows[row-1]; the offer's own row can't be removed).
+// Drops that row and its reward reminder, renumbers the reminders below it, and re-settles on the remaining rows.
+router.post('/bets/:id/casino-delete-row', (req, res) => {
+  const remove = db.transaction((betId, row) => {
+    const bet = db.prepare(`SELECT * FROM bets WHERE id = ?`).get(betId);
+    if (!bet) throw new Error('Bet not found');
+    if (!isCasinoType(bet.bet_type)) throw new Error('Only Casino offers have balance rows');
+    if (casinoStaffBlocked(req, bet)) throw new Error('Staff can only edit Assistant sheets or offers handed over to them.');
+    const fields = JSON.parse(bet.fields);
+    const extra = Array.isArray(fields['Extra Rows']) ? fields['Extra Rows'] : [];
+    if (!(row >= 1 && row <= extra.length)) throw new Error('That row does not exist');
+    extra.splice(row - 1, 1);
+    if (extra.length) { fields['Extra Rows'] = extra; fields['Rows'] = extra.length + 1; }
+    else { delete fields['Extra Rows']; delete fields['Rows']; }
+    db.prepare(`DELETE FROM todos WHERE kind = 'reward' AND bet_id = ? AND status = 'open' AND COALESCE(reward_row, 0) = ?`).run(bet.id, row);
+    const later = db.prepare(`SELECT id, note, reward_row FROM todos WHERE kind = 'reward' AND bet_id = ? AND reward_row > ?`).all(bet.id, row);
+    for (const t of later) {
+      db.prepare(`UPDATE todos SET reward_row = ?, note = ? WHERE id = ?`)
+        .run(t.reward_row - 1, String(t.note || '').replace('ROW ' + (t.reward_row + 1), 'ROW ' + t.reward_row), t.id);
+    }
+    return Object.assign(applyCasinoFields(bet.id, bet, fields), { rows: extra.length + 1 });
+  });
+  try { res.json(Object.assign({ ok: true }, remove(req.params.id, parseInt((req.body || {}).row, 10) || 0))); }
+  catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+});
+
 // GET /api/ledger/bets/open-summary — per bet_type counts of open bets, for building the
 // Open Bets page's tab bar (only showing types that actually have something open).
 // ================== CUSTOM SHEETS (user-defined bet trackers) ==================

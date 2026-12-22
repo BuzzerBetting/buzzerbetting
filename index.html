@@ -10435,7 +10435,7 @@ function casinoSubRowsHtml(b, fieldKeys, leadBlank, refreshName, trailBlank) {
     r = r || {};
     const row = i + 1;
     const cells = fieldKeys.map(k => {
-      if (k === 'Bookie') return '<td style="color:var(--text3);font-size:12px;white-space:nowrap">↳ Row ' + (row + 1) + ' ' + casinoRowRewardBtn(b.id, r, row, refreshName) + '</td>';
+      if (k === 'Bookie') return '<td style="color:var(--text3);font-size:12px;white-space:nowrap">↳ Row ' + (row + 1) + ' ' + casinoRowRewardBtn(b.id, r, row, refreshName) + ' ' + casinoRowDeleteBtn(b.id, row, refreshName) + '</td>';
       if (!CASINO_BALANCE_KEYS.includes(k)) return '<td></td>';
       const v = r[k];
       const blank = v === undefined || v === null;
@@ -10584,7 +10584,7 @@ async function renderCasinoHandedOver(elId, type) {
         const rewardLn = f['Reward Date'] ? todoRewardLine({ due_date: f['Reward Date'], available_days: f['Reward Days'] || 0 }, today) : '';
         return '<div style="padding:12px 0;border-top:0.5px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><b>' + escapeHtml(b.bookie) + ' ' + escapeHtml(b.account) + '</b> — ' + escapeHtml(f.Offer || '') + (f['Offer Note'] ? '<div style="font-size:12.5px;color:var(--text2);margin-top:4px;white-space:pre-line">' + escapeHtml(f['Offer Note']) + '</div>' : '') + rewardLn + '</div><div style="display:flex;gap:6px;align-items:center"><label style="font-size:12.5px;display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" onchange="casinoSetFinished(' + b.id + ', this.checked, refreshCasinoHandover)"> Finished</label>' + casinoNoteBtn(b, 'refreshCasinoHandover') + '<button class="add-btn" onclick="casinoAddRow(' + b.id + ", 'open', refreshCasinoHandover)\">Add Row</button>" + '</div></div>' +
           '<table style="margin-top:8px;font-size:13px"><thead><tr><th>Row</th><th class="r">Wager start</th><th class="r">Wager finish</th><th class="r">Bonus start</th><th class="r">Bonus finish</th><th>Reward</th></tr></thead><tbody>' +
-          rows.map((r, i) => '<tr><td>' + (i + 1) + '</td>' + CASINO_BALANCE_KEYS.map(k => cell(b.id, i, r, k)).join('') + '<td>' + casinoRowRewardBtn(b.id, r, i, 'refreshCasinoHandover') + '</td></tr>').join('') + '</tbody></table></div>';
+          rows.map((r, i) => '<tr><td>' + (i + 1) + '</td>' + CASINO_BALANCE_KEYS.map(k => cell(b.id, i, r, k)).join('') + '<td>' + casinoRowRewardBtn(b.id, r, i, 'refreshCasinoHandover') + (i ? ' ' + casinoRowDeleteBtn(b.id, i, 'refreshCasinoHandover') : '') + '</td></tr>').join('') + '</tbody></table></div>';
       }).join('') + '</div>';
   } catch (e) { el.style.display = 'none'; }
 }
@@ -10620,6 +10620,18 @@ async function casinoAddRow(betId, result, refreshFn) {
   try {
     const d = await ledgerApi('bets/' + betId + '/casino-add-row', { method: 'POST' });
     if (!d.ok) { alert(d.error || 'Could not add a row'); return; }
+    if (refreshFn) refreshFn();
+  } catch (e) { alert('Network error — please try again.'); }
+}
+// Cross on an extra balance row (row 2 onwards), for one added by accident.
+function casinoRowDeleteBtn(betId, row, refreshName) {
+  return '<button class="add-btn" style="padding:2px 6px;font-size:11.5px;color:var(--red)" onclick="casinoDeleteRow(' + betId + ', ' + row + ', ' + refreshName + ')" title="Delete row ' + (row + 1) + '"><i class="ti ti-x"></i></button>';
+}
+async function casinoDeleteRow(betId, row, refreshFn) {
+  if (!confirm('Delete row ' + (row + 1) + '? Any balances and reward date on it are removed.')) return;
+  try {
+    const d = await ledgerApi('bets/' + betId + '/casino-delete-row', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ row }) });
+    if (!d.ok) { alert(d.error || 'Could not delete the row'); return; }
     if (refreshFn) refreshFn();
   } catch (e) { alert('Network error — please try again.'); }
 }
