@@ -11574,7 +11574,7 @@ function renderOddscheckerEV(){
 // copy of the same double survives) and again at render, so it vanishes between scans too.
 // 2026-11-15 (user): PricedUp horse singles are hidden from the VAs (they'd back them blind — the
 // edge only holds if laid off straight away). Discord: discord-alerts-poller.js NEV_STAFF_NO_PU_SINGLES.
-const NEV_STAFF_NO_PU_SINGLES = ['Rafael', 'Russ', 'Chester'];
+const NEV_STAFF_NO_PU_SINGLES = ['Russ', 'Chester']; // 2026-12-28 (user): Rafael sees them again
 function nevStaffHidden(b){ if(b && CURRENT_USERNAME === 'Rafael' && /celeb/i.test(String(b.mkt || '') + ' ' + String(b.match || ''))) return true; /* 2026-11-23 (user): no I'm A Celeb bets for Rafael */ return NEV_STAFF_NO_PU_SINGLES.includes(CURRENT_USERNAME) && b && b.mkt === 'Horse Win' && /pricedup/i.test(String(ocBookieName(b.bk) || b.bk || '')); }
 // ---- Lay column + Back & Lay (2026-11-15, user) ----
 // Single bets with one Betfair leg (b.legs) get the live best lay (+ £ available) from

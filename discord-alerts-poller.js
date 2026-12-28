@@ -543,7 +543,7 @@ function prefsFor(username, slot) {
   try { return (row && JSON.parse(row.prefs)) || {}; } catch (e) { return {}; }
 }
 
-const NEV_STAFF_NO_PU_SINGLES = new Set(['Rafael', 'Russ', 'Chester']);
+const NEV_STAFF_NO_PU_SINGLES = new Set(['Russ', 'Chester']); // 2026-12-28 (user): Rafael gets them again
 let running = false;
 async function tick() {
   if (running) return;
