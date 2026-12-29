@@ -65,7 +65,7 @@ async function sendAlert(title, body) {
   } catch (e) { console.error('[fotmob-watch] could not send the alert:', e.message); }
 }
 
-const state = { fails: 0, emptyFor: 0, alertedAt: {} };
+const state = { fails: 0, emptyFor: 0, alertedAt: {}, refused: null };
 async function alertOnce(key, title, body, send) {
   if (Date.now() - (state.alertedAt[key] || 0) < REPEAT_ALERT_MS) return;
   state.alertedAt[key] = Date.now();
@@ -98,6 +98,7 @@ async function checkOnce({ test = testValues, extract = extractFromSite, save = 
   }
   // 2026-12-15: FotMob's Cloudflare Turnstile check. Only a real browser can earn the cookie (see fotmob-xmas.js).
   if (status === 403) {
+    state.refused = (currentTurnstile() || {}).cookie || '';
     await alertOnce('turnstile', 'FotMob needs a fresh Turnstile cookie',
       'FotMob is asking for its Turnstile check and the saved cookie is missing, expired or refused. Get a new turnstile_verified cookie from a browser on fotmob.com and save it to data/fotmob_turnstile.json.', send);
     state.fails++;
@@ -111,6 +112,7 @@ async function checkOnce({ test = testValues, extract = extractFromSite, save = 
     return 'failed';
   }
   state.fails = 0;
+  state.refused = null;
   // warn a day ahead so the cookie can be renewed before the scans go dark
   const ts = currentTurnstile();
   if (ts && turnstileExpiresAt(ts.cookie) - Date.now() < 24 * 3600e3) {
@@ -126,10 +128,20 @@ async function checkOnce({ test = testValues, extract = extractFromSite, save = 
   return 'ok';
 }
 
+// For the home page banner: does a person need to fetch a new Turnstile cookie?
+// 'required' goes away as soon as a different cookie is saved, without waiting for the next check.
+function cookieStatus() {
+  const ts = currentTurnstile();
+  if (state.refused !== null && state.refused === ((ts && ts.cookie) || '')) return { state: 'required' };
+  const expiresAt = ts ? turnstileExpiresAt(ts.cookie) : null;
+  if (expiresAt && expiresAt - Date.now() < 24 * 3600e3) return { state: 'expiring', expiresAt };
+  return { state: 'ok', expiresAt };
+}
+
 function startFotmobWatch() {
   const run = () => checkOnce().catch(e => console.error('[fotmob-watch]', e.message));
   setTimeout(run, 30000);
   setInterval(run, CHECK_EVERY_MS);
 }
 
-module.exports = { startFotmobWatch, checkOnce, parseValues, extractFromSite, testValues };
+module.exports = { startFotmobWatch, cookieStatus, checkOnce, parseValues, extractFromSite, testValues };

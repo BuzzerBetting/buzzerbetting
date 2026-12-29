@@ -367,6 +367,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
 
 <!-- HOME -->
 <div id="view-home">
+  <div id="home-fotmob-warn" role="alert" style="display:none;background:var(--red-bg);color:var(--red);border:1px solid var(--red);border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:13px;line-height:1.5"></div>
   <div class="greeting">
     <button onclick="toggleTheme()" id="theme-toggle-btn" title="Toggle dark mode" style="position:absolute;top:0;right:0;background:var(--surface);border:0.5px solid var(--border);border-radius:50%;width:38px;height:38px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:16px;color:var(--text2)">
       <i class="ti ti-moon" id="theme-toggle-icon"></i>
@@ -3468,7 +3469,7 @@ function freezeRoleBlocks(name){
   }
   return false;
 }
-function goHome(){stopBetAlerts();BA_RETURN_TAB=null;if(CURRENT_USER_ROLE==='freeze'){showSec('freeze');return;}document.getElementById('view-home').style.display='';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');window.scrollTo({top:0,behavior:'smooth'});}
+function goHome(){refreshFotmobWarn();stopBetAlerts();BA_RETURN_TAB=null;if(CURRENT_USER_ROLE==='freeze'){showSec('freeze');return;}document.getElementById('view-home').style.display='';document.querySelectorAll('.sec').forEach(s=>s.style.display='none');window.scrollTo({top:0,behavior:'smooth'});}
 // Return-to-Bet-Alerts (2026-11-15, user): a Log button on any Bet Alerts tab opens the bet form here;
 // once that bet saves (afterBetLogged), land back on the same Bet Alerts tab instead of the bet page.
 // Any other navigation clears it, so a later unrelated bet never bounces there.
@@ -6240,7 +6241,23 @@ function syncJordanOnly() {
   const isBankUser = CURRENT_USERNAME === 'Jordan' || CURRENT_USERNAME === 'Kieran';
   document.querySelectorAll('.bank-user-only').forEach(el => { el.style.display = isBankUser ? (el.dataset.show || 'block') : 'none'; });
   if (isJordan) refreshBalanceErrorBadge();
+  refreshFotmobWarn();
 }
+async function refreshFotmobWarn() {
+  const el = document.getElementById('home-fotmob-warn');
+  if (!el) return;
+  if (CURRENT_USERNAME !== 'Jordan') { el.style.display = 'none'; return; }
+  try {
+    const d = await ledgerApi('fotmob-cookie-status');
+    if (!d || !d.ok || d.state === 'ok') { el.style.display = 'none'; return; }
+    const head = d.state === 'required'
+      ? 'New FotMob token needed now. Today\u2019s matches and the +EV tabs will go empty until it is saved.'
+      : 'FotMob token runs out ' + new Date(d.expiresAt).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '.';
+    el.innerHTML = '<strong>' + head + '</strong><br>Open <a href="https://www.fotmob.com/" target="_blank" rel="noopener" style="color:inherit;font-weight:600">fotmob.com</a>, press F12, go to Application \u2192 Cookies, copy <b>turnstile_verified</b> and paste it to Claude.';
+    el.style.display = 'block';
+  } catch (e) { /* keep whatever is showing */ }
+}
+setInterval(refreshFotmobWarn, 5 * 60 * 1000);
 async function refreshBalanceErrorBadge() {
   if (CURRENT_USERNAME !== 'Jordan') return;
   try {

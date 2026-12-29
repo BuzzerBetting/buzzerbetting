@@ -196,6 +196,11 @@ router.post('/login', (req, res) => {
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
 });
 
+// Home page banner (2026-12-29): is a new FotMob Turnstile cookie needed?
+router.get('/fotmob-cookie-status', requireJordan, (req, res) => {
+  res.json({ ok: true, ...require('./fotmob-refresh').cookieStatus() });
+});
+
 // ================== PER-USER STRATEGY PREFS ==================
 // One JSON blob per user for the Freeze acca builder controls. Needs a resolved session
 // (the router.use middleware sets req.username); calculator role is already blocked from
