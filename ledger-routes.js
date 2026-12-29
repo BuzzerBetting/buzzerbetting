@@ -1134,12 +1134,12 @@ router.delete('/manual-adjustments/:id', (req, res) => {
 router.get('/accounts/:id/open-bets', (req, res) => {
   try {
     const rows = db.prepare(
-      `SELECT b.id, b.bet_type, b.date, b.fields, bl.stake
+      `SELECT b.id, b.bet_type, b.date, b.fields, b.total_stake, bl.stake
        FROM bet_legs bl JOIN bets b ON b.id = bl.bet_id
        WHERE bl.account_id = ? AND bl.settled = 0 AND b.bet_type NOT IN ('Casino', 'Casino (Personal)')
        ORDER BY b.date DESC`
     ).all(req.params.id);
-    const openBets = rows.map(r => ({ id: r.id, bet_type: r.bet_type, date: r.date, stake: r.stake, fields: JSON.parse(r.fields) }));
+    const openBets = rows.map(r => ({ id: r.id, bet_type: r.bet_type, date: r.date, stake: r.stake, total_stake: r.total_stake, fields: JSON.parse(r.fields) }));
 
     const casinoUnfinishedCount = db.prepare(
       `SELECT COUNT(*) AS n FROM bets WHERE id IN (SELECT bet_id FROM bet_legs WHERE account_id = ?) AND bet_type IN ('Casino', 'Casino (Personal)') AND result = 'open'`

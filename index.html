@@ -6744,7 +6744,7 @@ async function loadAccountModalSettlement() {
           <div>${escapeHtml(betDesc)}</div>
           <div style="font-size:11px;color:var(--text3);margin-top:2px">${odds!=null?'Odds '+odds+' · ':''}Stake £${b.stake.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
         </div>
-        <button class="add-btn" onclick="${b.bet_type === 'Back & Lay' ? `openBtSettleBackLayModal(${b.id}, loadAccountModalSettlement)` : `openBtSettleModal(${b.id},'open',0,loadAccountModalSettlement,${b.stake},${odds!=null?odds:'null'},'${b.bet_type.replace(/'/g,"\\'")}',null,${f.Terms?`'${String(f.Terms).replace(/'/g,"\\'")}'`:'null'},${typeof f['Place Odds']==='number'?f['Place Odds']:'null'},null)`}">Settle</button>
+        <div style="white-space:nowrap">${BET_TYPE_CONFIG[b.bet_type]?.winningsBasedPL ? '' : quickSettleHtml(b, loadAccountModalSettlement, b.total_stake)}<button class="add-btn" onclick="${b.bet_type === 'Back & Lay' ? `openBtSettleBackLayModal(${b.id}, loadAccountModalSettlement)` : `openBtSettleModal(${b.id},'open',0,loadAccountModalSettlement,${b.stake},${odds!=null?odds:'null'},'${b.bet_type.replace(/'/g,"\\'")}',null,${f.Terms?`'${String(f.Terms).replace(/'/g,"\\'")}'`:'null'},${typeof f['Place Odds']==='number'?f['Place Odds']:'null'},null)`}">Settle</button></div>
       </div>`;
     }).join('');
   } catch (e) { listEl.innerHTML = '<div style="color:var(--red)">Could not load open bets.</div>'; }
@@ -7911,9 +7911,9 @@ async function loadDashboardOpenBets() {
           <td style="padding:7px 8px">${escapeHtml(betDesc)}</td>
           <td style="padding:7px 8px" class="r">${typeof b.fields.Odds==='number'?b.fields.Odds:'—'}</td>
           <td style="padding:7px 8px" class="r">£${(b.total_stake||0).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
-          <td style="padding:7px 8px">${b.bet_type === 'Back & Lay' ? `<button class="add-btn" onclick="openBtSettleBackLayModal(${b.id}, loadDashboardOpenBets)">Settle</button>` : BET_TYPE_CONFIG[b.bet_type]?.winningsBasedPL
+          <td style="padding:7px 8px;white-space:nowrap">${b.bet_type === 'Back & Lay' ? `${quickSettleHtml(b, loadDashboardOpenBets, b.total_stake)}<button class="add-btn" onclick="openBtSettleBackLayModal(${b.id}, loadDashboardOpenBets)">Settle</button>` : BET_TYPE_CONFIG[b.bet_type]?.winningsBasedPL
             ? `<button class="add-btn" onclick="editBetWinnings(${b.id}, ${b.fields.Winnings||0}, loadDashboardOpenBets)">Enter Winnings</button>`
-            : `<button class="add-btn" onclick="openBtSettleModal(${b.id}, 'open', null, loadDashboardOpenBets, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${b.bet_type.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})">Settle</button>`}</td>
+            : `${quickSettleHtml(b, loadDashboardOpenBets, b.total_stake)}<button class="add-btn" onclick="openBtSettleModal(${b.id}, 'open', null, loadDashboardOpenBets, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${b.bet_type.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})">Settle</button>`}</td>
         </tr>`;
       }).join('')}
       </tbody></table></div>`;
@@ -9841,6 +9841,7 @@ function renderBtDetailTable(bets) {
       ${isCasinoBet(b) ? casinoFinishedTd(b, 'fetchBtDetailPage') : ''}
       <td style="white-space:nowrap;display:flex;gap:6px">
         ${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, '${b.result}', fetchBtDetailPage)" title="Add another balance row to this offer (e.g. the next day's free spins)">Add Row</button>${casinoRewardBtn(b, 'fetchBtDetailPage')}` : ''}
+        ${b.result==='open' && !isCasinoBet(b) && !BET_TYPE_CONFIG[b.bet_type]?.winningsBasedPL ? quickSettleHtml(b, fetchBtDetailPage, b.total_stake) : ''}
         ${isBackLay ? `<button class="add-btn" onclick="openBtSettleBackLayModal(${b.id}, fetchBtDetailPage)">${b.result==='open'?'Settle':'Override'}</button>`
           : isCasinoBet(b) ? '' : BET_TYPE_CONFIG[b.bet_type]?.winningsBasedPL ? `<button class="add-btn" onclick="deleteBetDirect(${b.id}, fetchBtDetailPage)" style="color:var(--red);border-color:var(--red)">Delete</button>` : `<button class="add-btn" onclick="openBtSettleModal(${b.id}, '${b.result}', ${b.pl||0}, fetchBtDetailPage, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${b.bet_type.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})">${b.result==='open'?'Settle':'Override'}</button>`}
         ${b.result==='open' && isBackLay ? `<button class="add-btn" onclick="openBtAddAccountBackLayModal(${b.id})">Add account</button>` : ''}
@@ -10136,6 +10137,149 @@ async function submitBtAddAccountBackLay() {
     loadBetTrackingDetail();
   } catch (e) { msgEl.innerHTML = '<span style="color:var(--red)">Network error</span>'; }
 }
+
+// ==================== QUICK SETTLE (W / L / V) ====================
+// Tap results one after another; they're saved together once nothing has been tapped for
+// QS_DELAY ms. Tapping the chosen letter again before then cancels it.
+const QS_DELAY = 5000;
+const QS_BETS = {};        // betId -> what's needed to work out P/L
+const qsQueue = new Map(); // betId -> { result, pl, backLay, refreshFn }
+const qsSaving = new Set();
+let qsTimer = null, qsBusy = false;
+
+function quickSettleHtml(b, refreshFn, totalStake, backLayOnly) {
+  const backLay = b.bet_type === 'Back & Lay';
+  const f = b.fields || {};
+  QS_BETS[b.id] = { backLay, refreshFn, stake: totalStake || 0, odds: betSettleOdds(f), betType: b.bet_type,
+    terms: f.Terms ? String(f.Terms) : null, placeOdds: typeof f['Place Odds'] === 'number' ? f['Place Odds'] : null,
+    freeBet: f['Bet Type'] === 'Free Bet' };
+  const titles = backLay ? { won: 'Back bet won', lost: 'Lay bet won', void: 'Void' } : { won: 'Win', lost: 'Loss', void: 'Void' };
+  const chosen = qsQueue.get(b.id);
+  const busy = qsSaving.has(b.id);
+  return '<span class="qs-group" data-bet="' + b.id + '" style="display:inline-flex;gap:4px;align-items:center;margin-right:6px;vertical-align:middle">' +
+    [['won', 'W', 'green'], ['lost', 'L', 'red'], ['void', 'V', 'text3']].map(([r, letter, colour]) => {
+      const on = chosen && chosen.result === r;
+      return '<button type="button" class="add-btn qs-btn" data-r="' + r + '" data-c="' + colour + '" title="' + titles[r] + '"' + (busy ? ' disabled' : '') +
+        ' onclick="qsPick(' + b.id + ',\'' + r + '\')" style="min-width:30px;padding:6px 8px;font-weight:700;color:' + (on ? '#fff' : 'var(--' + colour + ')') +
+        ';border-color:var(--' + colour + ')' + (on ? ';background:var(--' + colour + ')' : '') + '">' + letter + '</button>';
+    }).join('') + '</span>';
+}
+
+function qsCalcPl(c, result) {
+  if (result === 'void') return 0;
+  if (result === 'lost') return c.freeBet ? 0 : (c.stake ? +(-c.stake).toFixed(2) : null);
+  if (!c.stake || !c.odds) return null;
+  if (EACH_WAY_BET_TYPES.includes(c.betType)) {
+    let place = c.placeOdds;
+    const denom = !place && c.terms ? parseTermsDenom(c.terms) : null;
+    if (denom) place = ((c.odds - 1) / denom) + 1;
+    if (place) return +((c.stake / 2) * (c.odds - 1) + (c.stake / 2) * (place - 1)).toFixed(2);
+  }
+  return +(c.stake * (c.odds - 1)).toFixed(2);
+}
+
+function qsPick(betId, result) {
+  const c = QS_BETS[betId];
+  if (!c || qsSaving.has(betId)) return;
+  const current = qsQueue.get(betId);
+  if (current && current.result === result) qsQueue.delete(betId);
+  else {
+    const pl = c.backLay ? 0 : qsCalcPl(c, result);
+    if (pl === null) { alert('No odds or stake stored on this bet, so the P/L can\'t be worked out. Use the Settle button.'); return; }
+    qsQueue.set(betId, { result, pl, backLay: c.backLay, refreshFn: c.refreshFn });
+  }
+  qsPaint(betId);
+  qsArm();
+}
+
+function qsPaint(betId) {
+  const chosen = qsQueue.get(betId);
+  document.querySelectorAll('.qs-group[data-bet="' + betId + '"] .qs-btn').forEach(btn => {
+    const on = chosen && chosen.result === btn.dataset.r;
+    btn.style.background = on ? 'var(--' + btn.dataset.c + ')' : '';
+    btn.style.color = on ? '#fff' : 'var(--' + btn.dataset.c + ')';
+    btn.disabled = qsSaving.has(betId);
+  });
+}
+
+function qsStatus(html) {
+  let el = document.getElementById('qs-status');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'qs-status';
+    el.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:300;background:var(--surface);color:var(--text);border:0.5px solid var(--border);border-radius:var(--radius);box-shadow:0 4px 16px rgba(0,0,0,0.25);padding:10px 14px;font-size:13px;display:none;align-items:center;gap:12px;white-space:nowrap';
+    document.body.appendChild(el);
+  }
+  el.style.display = html ? 'flex' : 'none';
+  el.innerHTML = html || '';
+}
+
+function qsArm() {
+  clearTimeout(qsTimer);
+  if (!qsQueue.size) { qsStatus(''); return; }
+  qsStatus('<span>' + qsQueue.size + ' to save, saving after 5s</span><button class="add-btn" onclick="qsFlush()">Save now</button>');
+  qsTimer = setTimeout(qsFlush, QS_DELAY);
+}
+
+function qsRequest(betId, q) {
+  return q.backLay
+    ? { path: 'bets/' + betId + '/settle-backlay', body: { result: { won: 'back_won', lost: 'lay_won', void: 'void' }[q.result], doublePayout: false } }
+    : { path: 'bets/' + betId + '/settle', body: { result: q.result, pl: q.pl } };
+}
+
+async function qsFlush() {
+  clearTimeout(qsTimer);
+  if (qsBusy || !qsQueue.size) return; // a running save picks the queue up again when it finishes
+  qsBusy = true;
+  const batch = [...qsQueue.entries()];
+  qsQueue.clear();
+  batch.forEach(([id]) => { qsSaving.add(id); qsPaint(id); });
+  const failed = [], refreshers = new Set();
+  let done = 0;
+  for (const [id, q] of batch) {
+    qsStatus('<span>Saving ' + (done + 1) + ' of ' + batch.length + '…</span>');
+    const req = qsRequest(id, q);
+    try {
+      const d = await ledgerApi(req.path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body), keepalive: true });
+      if (!d.ok) failed.push('Bet ' + id + ': ' + (d.error || 'failed'));
+    } catch (e) { failed.push('Bet ' + id + ': network error'); }
+    refreshers.add(q.refreshFn);
+    done++;
+  }
+  qsBusy = false;
+  // Refresh once, after the whole batch — but not while more taps are waiting, so rows don't
+  // move under the next one.
+  qsSaving.clear();
+  refreshers.forEach(fn => qsRefreshers.add(fn));
+  if (qsQueue.size) qsArm();
+  else {
+    const fns = [...qsRefreshers];
+    qsRefreshers.clear();
+    const y = window.scrollY;
+    await Promise.all(fns.map(fn => fn && fn()));
+    window.scrollTo(0, y);
+    if (!qsQueue.size) {
+      qsStatus('<span>' + (done - failed.length) + ' saved</span>');
+      setTimeout(() => { if (!qsQueue.size && !qsBusy) qsStatus(''); }, 2000);
+    }
+  }
+  if (failed.length) alert('Some bets did not save:\n' + failed.join('\n'));
+}
+const qsRefreshers = new Set();
+
+// Closing or reloading the page inside the 5s wait still saves what was tapped.
+window.addEventListener('pagehide', () => {
+  const token = sessionStorage.getItem('bb_session_token');
+  qsQueue.forEach((q, id) => {
+    const req = qsRequest(id, q);
+    fetch('/.netlify/functions/ledger?path=' + encodeURIComponent(req.path) + '&_=' + Date.now(), {
+      method: 'PATCH', keepalive: true,
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'x-session-token': token } : {}) },
+      body: JSON.stringify(req.body)
+    });
+  });
+  qsQueue.clear();
+});
 
 // ---- SETTLE MODAL (shared: settling an open bet, or overriding an already-settled one) ----
 let btSettleContext = null; // { betId, refreshFn }
@@ -10689,6 +10833,7 @@ async function submitBtSettle() {
     if (!confirm(`Saving this as a ${btSettleResult === 'won' ? 'Win' : 'Loss'} with £0 P/L — that's almost never intentional. Did you mean to enter a real amount? Click OK to save as £0 anyway.`)) return;
   }
   msgEl.innerHTML = '<span style="color:var(--text2)">Saving…</span>';
+  qsQueue.delete(btSettleContext.betId); qsArm();
   try {
     const extraFields = {};
     if (btSettleContext.betType === 'Dogs + Horses' || btSettleContext.betType === 'Dogs + Horses (VA)' || btSettleContext.betType === 'Racing Bot') {
@@ -10717,6 +10862,7 @@ let btSettleBackLayResult = null;
 let btSettleBackLayDoublePayout = false;
 
 async function openBtSettleBackLayModal(betId, refreshFn) {
+  qsQueue.delete(betId); qsPaint(betId); qsArm();
   document.getElementById('bt-settle-bl-msg').innerHTML = '<span style="color:var(--text2)">Loading…</span>';
   document.getElementById('bt-settle-bl-delete-msg').innerHTML = '';
   resetBtSettleBackLayDeleteButton();
@@ -10959,7 +11105,7 @@ async function loadBtOpenTable() {
           return `<td${colClass(k)}><span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="editBetFieldGeneric(${b.id}, '${k.replace(/'/g,"\\'")}', '${String(promptVal).replace(/\\/g,'\\\\').replace(/'/g,"\\'")}', loadBtOpenTabs)" title="Click to amend">${cellContent || '<i class="ti ti-plus" style="color:var(--text3)"></i>'}</span></td>`;
         }).join('')}
         ${isCasinoBet(b) ? casinoFinishedTd(b, 'loadBtOpenTabs') : ''}
-        <td>${isCasinoBet(b) ? '' : `<button class="add-btn" onclick="${btOpenState.betType === 'Back & Lay' ? `openBtSettleBackLayModal(${b.id}, loadBtOpenTabs)` : `openBtSettleModal(${b.id}, 'open', null, loadBtOpenTabs, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${btOpenState.betType.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})`}">Settle</button>`}</td>
+        <td style="white-space:nowrap">${isCasinoBet(b) ? '' : `${BET_TYPE_CONFIG[btOpenState.betType]?.winningsBasedPL ? '' : quickSettleHtml({ ...b, bet_type: btOpenState.betType }, loadBtOpenTabs, b.total_stake)}<button class="add-btn" onclick="${btOpenState.betType === 'Back & Lay' ? `openBtSettleBackLayModal(${b.id}, loadBtOpenTabs)` : `openBtSettleModal(${b.id}, 'open', null, loadBtOpenTabs, ${b.total_stake||0}, ${betSettleOdds(b.fields)??'null'}, '${btOpenState.betType.replace(/'/g,"\\'")}', ${typeof b.fields['BFEX SP']==='number'?b.fields['BFEX SP']:'null'}, ${b.fields.Terms?`'${String(b.fields.Terms).replace(/'/g,"\\'")}'`:'null'}, ${typeof b.fields['Place Odds']==='number'?b.fields['Place Odds']:'null'}, ${b.fields['Bet Type']?`'${String(b.fields['Bet Type']).replace(/'/g,"\\'")}'`:'null'})`}">Settle</button>`}</td>
         <td>${grosvenorExtraLegBtn(b.id, btOpenState.betType, b.fields, 'loadBtOpenTabs')}${isCasinoBet(b) ? `<button class="add-btn" onclick="casinoAddRow(${b.id}, 'open', loadBtOpenTabs)" title="Add another balance row to this offer">Add Row</button>${casinoRewardBtn(b, 'loadBtOpenTabs')}` : ''}</td>
       </tr>`;
       if (btOpenState.betType === 'Casino' || btOpenState.betType === 'Casino (Personal)') html += casinoSubRowsHtml(b, fieldKeys, 3, 'loadBtOpenTabs', 1);
