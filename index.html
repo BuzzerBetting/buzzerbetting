@@ -6717,12 +6717,14 @@ async function loadAccountModalSettlement() {
   await refreshSingleAccountBalance(); // keeps the balance shown in the modal current, especially useful right after settling something here
   const noteEl = document.getElementById('account-modal-casino-note');
   const listEl = document.getElementById('account-modal-settlement-list');
-  noteEl.style.display = 'none';
-  listEl.innerHTML = 'Loading…';
+  // Same account reloading after a settle: leave the list up so it does not jump to the top.
+  if (listEl.dataset.account !== String(ACTIVE_ACCOUNT.id) || !listEl.children.length) { noteEl.style.display = 'none'; listEl.innerHTML = 'Loading…'; }
+  listEl.dataset.account = String(ACTIVE_ACCOUNT.id);
   try {
     const d = await ledgerApi('accounts/'+ACTIVE_ACCOUNT.id+'/open-bets');
     if (!d.ok) { listEl.innerHTML = `<div style="color:var(--red)">${d.error||'Could not load'}</div>`; return; }
 
+    noteEl.style.display = 'none';
     if (d.casinoUnfinishedCount > 0) {
       noteEl.style.display = 'block';
       noteEl.innerHTML = `<i class="ti ti-alert-triangle"></i> Casino offer${d.casinoUnfinishedCount>1?'s':''} unfinished (${d.casinoUnfinishedCount})`;
@@ -9670,7 +9672,11 @@ async function fetchBtDetailPage() {
   renderCasinoHandedOver('bt-handover-card', btDetailType);
   renderFreezeTokens('bt-freeze-tokens', btDetailType === 'Freeze');
   const tableWrap = document.getElementById('bt-detail-table-wrap');
-  tableWrap.innerHTML = '<div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div>';
+  // Reloading the same list (after a balance or result edit) keeps the old table up until the new one
+  // is ready — swapping in "Loading…" collapsed the page and threw you back to the top.
+  const viewKey = [btDetailType, BT_DETAIL_STATE.page, BT_DATE_RANGE].join('|');
+  if (tableWrap.dataset.view !== viewKey || !tableWrap.querySelector('table')) tableWrap.innerHTML = '<div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div>';
+  tableWrap.dataset.view = viewKey;
   try {
     const offset = BT_DETAIL_STATE.page * BT_PAGE_SIZE;
     const rangeParam = BT_DATE_RANGE !== 'all' ? `&dateRange=${BT_DATE_RANGE}` : '';
@@ -11029,7 +11035,7 @@ async function openBtOpenBets(group) {
 
 async function loadBtOpenTabs() {
   const tabsEl = document.getElementById('bt-open-tabs');
-  tabsEl.innerHTML = 'Loading…';
+  if (!tabsEl.children.length) tabsEl.innerHTML = 'Loading…';
   try {
     const d = await ledgerApi('bets/open-summary');
     const openCounts = {};
@@ -11062,7 +11068,11 @@ function selectBtOpenTab(betType) {
 async function loadBtOpenTable() {
   renderCasinoHandedOver('bt-open-handover', btOpenState.betType);
   const tableWrap = document.getElementById('bt-open-table-wrap');
-  tableWrap.innerHTML = '<div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div>';
+  // Reloading the same list (after a balance or result edit) keeps the old table up until the new one
+  // is ready — swapping in "Loading…" collapsed the page and threw you back to the top.
+  const viewKey = String(btOpenState.betType);
+  if (tableWrap.dataset.view !== viewKey || !tableWrap.querySelector('table')) tableWrap.innerHTML = '<div style="padding:24px;color:var(--text2);font-size:13px">Loading…</div>';
+  tableWrap.dataset.view = viewKey;
   try {
     const d = await ledgerApi(`bets?type=${encodeURIComponent(btOpenState.betType)}&status=open&limit=200&offset=0`);
     if (!d.ok) { tableWrap.innerHTML = `<div style="padding:24px;color:var(--red);font-size:13px">Could not load: ${d.error||'unknown error'}</div>`; return; }
