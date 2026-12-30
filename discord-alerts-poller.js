@@ -291,7 +291,7 @@ const BUILDERS = {
       const ev = (odds / fair - 1) * 100;
       if (ev < calcEvMinPct(b.mkt)) continue;
       // index.html "History criteria only" (default on): +EV on each of the player's own seasons.
-      if (!b.boost && !calcEvHistPass(b.histP, odds)) continue;
+      if (!b.boost && !b.form && !calcEvHistPass(b.histP, odds)) continue;
       out.push({ match: b.match, market: b.mkt, selection: b.sel, bk: bookName(bk), odds, fair, ev, t: b.t, d: b.d, matchId: b.matchId,
         removedKey: 'calc-ev | ' + betKey({ match: b.match, market: b.mkt, selection: b.sel }) });
     }
@@ -299,7 +299,7 @@ const BUILDERS = {
   },
   async watch(ctx) {
     const rows = db.prepare(
-      `SELECT match, match_id AS matchId, kickoff, kickoff_date AS kickoffDate, market, selection, bookie, odds, oc_bb_blend_fair AS blend, hist_p AS histP, state
+      `SELECT match, match_id AS matchId, kickoff, kickoff_date AS kickoffDate, market, selection, bookie, odds, oc_bb_blend_fair AS blend, hist_p AS histP, form, state
          FROM ones_to_watch WHERE state != 'removed'`
     ).all();
     const out = [];
@@ -309,7 +309,7 @@ const BUILDERS = {
       if (fair == null || !(fair > 0) || !(odds > 0)) continue;
       const ev = (odds / fair - 1) * 100;
       if (ev < calcEvMinPct(OTW_CALC_LABEL[r.market] || r.market)) continue;
-      if (r.state !== 'ticked' && !otwHistOk(r.market, r.histP, odds)) continue;
+      if (r.state !== 'ticked' && !r.form && !otwHistOk(r.market, r.histP, odds)) continue;
       out.push({ match: r.match, market: r.market, selection: r.selection, bk: bookName(r.bookie), odds, fair, ev, t: r.kickoff, d: r.kickoffDate, matchId: r.matchId });
     }
     return out;

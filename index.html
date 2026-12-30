@@ -17717,6 +17717,7 @@ async function scanAllCalcEV(statusEl, opts) {
       ocOdds: typeof b.odds === 'number' ? b.odds.toFixed(2) : b.odds,
       bestEv: b.ev, isConfident: b.conf === 'green', noCalc: !!b.noCalc, // noCalc: 6 Yard Box display-only rows
       boost: isBoost || !!b.boost, xg: b.xg, allOdds: b.allOdds,
+      form: !!b.form, formNote: b.formNote || null, // form override (2026-12-30): exempt from History criteria
       source: b.source, bfexMatched: b.matched, url: b.url,
       // Checked column (2026-11-02): per-book fetch times, so a row re-pointed to another allowed
       // book by remapToAllowedBook still shows THAT book's time.
@@ -17765,6 +17766,9 @@ async function scanAllCalcEV(statusEl, opts) {
 // null when untestable (fewer than this + last season of minutes, or a market with no history
 // field e.g. Assist). Every bet is still LOGGED; this only drives what the Calc table displays
 // and the separate pass/fail P/L tracking.
+function formTagHtml(b) {
+  return b && b.form ? ` <span title="Passed on this season's form, overriding History criteria${b.formNote ? ': ' + escapeHtml(b.formNote) : ''}" style="font-size:10px;font-weight:600;color:var(--amber);background:var(--amber-bg);border-radius:4px;padding:1px 5px;vertical-align:middle">Form</span>` : '';
+}
 function calcEvHistPass(b, odds) {
   const p = b && b.histP;
   if (!Array.isArray(p) || !(odds > 0)) return null;
@@ -17793,7 +17797,7 @@ function recordCalcEvBets(bets) {
     baseBlendFair: b.baseOcBbBlendFair != null ? b.baseOcBbBlendFair : null,
     baseBbFair: b.baseBbFair != null ? b.baseBbFair : null, bbFair: b.bbFair != null ? b.bbFair : null,
     baseBbPre: !!b.baseBbPre,
-    histP: b.histP || null, histPass: calcEvHistPass(b, parseFloat(b.ocOdds)),
+    histP: b.histP || null, histPass: calcEvHistPass(b, parseFloat(b.ocOdds)), form: !!b.form,
   })).filter(r => r.odds);
   if (!rows.length) return;
   ledgerApi('calc-ev-bets/ingest', {
@@ -17916,6 +17920,7 @@ function renderCalcEvStats(d){
           ${grp('Passes criteria (displayed)', h.pass, 'In every season that exists, odds x the player\'s own chance is above 1')}
           ${grp('Fails criteria', h.fail, 'Tested, but at least one season is -EV on his own record. Hidden from the table, still logged')}
           ${grp('Not tested / not covered', h.untested, 'Under 2 seasons of minutes, a market with no history (Assist etc.), or logged before 29 Nov 2026')}
+          ${grp('Form override', h.form, 'Passed on this season\'s form, since 30 Dec 2026. These bets are also counted in one of the rows above')}
         </tbody></table></div>
         ${(h.byMarket || []).length ? `<div style="font-size:12px;color:var(--text2);margin:-6px 0 14px">Passing bets by market: ${h.byMarket.map(m => `${escapeHtml(m.market)} ${m.wins}/${m.settled} won, ${plFmt(m.pl)}`).join(' · ')}</div>` : ''}`;
       })()}
@@ -18486,7 +18491,7 @@ function renderEVResults(bets) {
   // method keeps building its sample; untestable / uncovered bets are hidden here too, and the
   // "History criteria only" checkbox brings everything back. Boost-feed (OC Price Boost) and
   // manual-override rows are never hidden.
-  if (calcEvHistOnly()) bets = bets.filter(b => b.noCalc || b.baseFairOverridden || b.boost || calcEvHistPass(b, parseFloat(b.ocOdds)) === true);
+  if (calcEvHistOnly()) bets = bets.filter(b => b.noCalc || b.baseFairOverridden || b.boost || b.form || calcEvHistPass(b, parseFloat(b.ocOdds)) === true);
   // 2026-10-24 (user): a row only shows until its kickoff — baKickoffClock re-renders the minute it passes.
   bets = bets.filter(b => !gvKickoffPassed(b.d, b.t));
   // 2026-11-01 (user): per-user Remove (X) — hidden for this user only until kickoff.
@@ -18551,7 +18556,7 @@ function renderEVResults(bets) {
       <td style="font-size:12px;color:var(--text3);white-space:nowrap">${bet.t ?? ''}</td>
       <td style="font-size:12px;color:var(--text3);white-space:nowrap">${boostIcon}${bet.match ?? ''}</td>
       <td style="font-size:12px;color:var(--text2)">${bet.market}</td>
-      <td style="font-weight:500">${bet.player}${(bet.playerId && !bet.noCalc && cevStatsText(bet.market, null) !== '') ? `<div class="cev-stats" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;min-height:14px"></div>${CEV_L5_FIELD[bet.market] ? `<div class="cev-l5" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;display:flex;align-items:center;gap:4px;min-height:15px;margin-top:2px"></div>` : ''}` : ''}</td>
+      <td style="font-weight:500">${bet.player}${formTagHtml(bet)}${(bet.playerId && !bet.noCalc && cevStatsText(bet.market, null) !== '') ? `<div class="cev-stats" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;min-height:14px"></div>${CEV_L5_FIELD[bet.market] ? `<div class="cev-l5" data-pid="${escapeHtml(String(bet.playerId))}" data-market="${escapeHtml(bet.market)}" style="font-weight:400;font-size:11px;color:var(--text3);white-space:nowrap;display:flex;align-items:center;gap:4px;min-height:15px;margin-top:2px"></div>` : ''}` : ''}</td>
       <td class="r tn" style="color:var(--text2)">${baseFairCell}</td>
       <td class="r tn" style="color:${bet.baseBbPre ? 'var(--amber)' : 'var(--text3)'};${bet.baseBbPre ? 'font-weight:600' : ''}"${bet.baseBbFair ? ` title="${bet.baseBbPre ? 'PRE-lineup BB fair (post-lineup not available) — includes the chance the player does not start, so it reads long. ' : ''}${bet.baseFair ? `BB fair is ${(bet.baseBbFair / bet.baseFair).toFixed(2)}x the AGS/SOT fair shown to its left` : ''}"` : ''}>${bet.baseBbFair ? Number(bet.baseBbFair).toFixed(2) : '—'}</td>
       <td class="r tn" style="color:var(--text2)">${bfexMatchedLabel}</td>
@@ -19900,7 +19905,7 @@ const OTW_CALC_LABEL = { 'Header Goal': 'Header', 'OTB Goal': 'OTB', 'SOT Outsid
 // manually overridden rows are the user's own choice and stay. Inside Box has no record to test, so it is hidden.
 const OTW_HIST_EXEMPT = new Set(['Headed SOT', 'OTB SOT', 'Left Foot SOT', 'Right Foot SOT']);
 function otwHistOk(r){
-  if (r.state === 'ticked' || r.baseFairOverridden || OTW_HIST_EXEMPT.has(r.market)) return true;
+  if (r.state === 'ticked' || r.baseFairOverridden || r.form || OTW_HIST_EXEMPT.has(r.market)) return true;
   return calcEvHistPass(r, parseFloat(r.odds)) === true;
 }
 function renderBaWatch(){
@@ -19945,7 +19950,7 @@ function renderBaWatch(){
       <td style="font-size:12px;color:var(--text3);white-space:nowrap">${r.kickoff ?? ''}</td>
       <td style="font-size:12px;color:var(--text3);white-space:nowrap">${escapeHtml(r.match || '')}</td>
       <td style="font-size:12px;color:var(--text2)">${escapeHtml(r.market || '')}</td>
-      <td style="font-weight:500">${escapeHtml(r.selection || '')}${r.selId ? `<div class="baw-l5" data-pid="${escapeHtml(String(r.selId))}" data-market="${escapeHtml(OTW_CALC_LABEL[r.market] || r.market || '')}" style="font-weight:400;font-size:11.5px;color:var(--text3);margin-top:2px;white-space:nowrap"></div>` : ''}</td>
+      <td style="font-weight:500">${escapeHtml(r.selection || '')}${formTagHtml(r)}${r.selId ? `<div class="baw-l5" data-pid="${escapeHtml(String(r.selId))}" data-market="${escapeHtml(OTW_CALC_LABEL[r.market] || r.market || '')}" style="font-weight:400;font-size:11.5px;color:var(--text3);margin-top:2px;white-space:nowrap"></div>` : ''}</td>
       <td class="r tn">${r.baseFair != null
         ? `<input type="text" inputmode="decimal" value="${Number(r.baseFair).toFixed(2)}" onchange="setWatchBaseOverrideById(${r.id},this.value)" title="Edit the AGS/SOT base fair — Fair/EV recalculate automatically" style="width:50px;background:${r.baseFairOverridden?'var(--amber-bg)':'var(--surface)'};color:var(--text2);border:.5px solid var(--border);border-radius:5px;padding:2px 4px;font-size:12.5px;font-family:inherit;text-align:right">`
           + (r.baseFairOverridden ? `<button onclick="setWatchBaseOverrideById(${r.id},'')" title="Reset to the official value" style="background:none;border:none;color:var(--text3);cursor:pointer;padding:0 2px;line-height:1;vertical-align:middle"><i class="ti ti-x" style="font-size:11px"></i></button>` : '')

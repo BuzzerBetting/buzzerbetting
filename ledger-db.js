@@ -570,6 +570,8 @@ try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN checked_at TEXT`); } catch (
 try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN hist_p TEXT`); } catch (e) { /* already exists */ }
 // FotMob player id, for the last-5 dots under the player (2026-12-05).
 try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN sel_id TEXT`); } catch (e) { /* already exists */ }
+try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN form INTEGER`); } catch (e) { /* already exists */ }
+try { db.exec(`ALTER TABLE ones_to_watch ADD COLUMN form_note TEXT`); } catch (e) { /* already exists */ }
 db.exec(`
 CREATE TABLE IF NOT EXISTS locked_fund_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
