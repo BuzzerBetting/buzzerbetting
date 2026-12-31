@@ -1256,6 +1256,8 @@ tr.ba-placed > td{background:var(--green-bg) !important}
             <button class="add-btn" id="accfilter-status-live" onclick="setAccountsStatusFilter('live')">Live</button>
             <button class="add-btn" id="accfilter-status-locked" onclick="setAccountsStatusFilter('locked')">Locked</button>
             <button class="add-btn" id="accfilter-status-archived" onclick="setAccountsStatusFilter('archived')">Archived</button>
+            <button class="add-btn" id="accfilter-status-unchecked" onclick="setAccountsStatusFilter('unchecked')">To check</button>
+            <button class="add-btn" id="accfilter-status-negative" onclick="setAccountsStatusFilter('negative')">Negative</button>
             <button class="add-btn" id="accfilter-status-balance" onclick="setAccountsStatusFilter('balance')">Balance ></button>
             <input type="number" id="accfilter-balance-amount" value="500" step="1" style="width:80px;padding:8px 10px;font-size:13px" onchange="if(accountsStatusFilter==='balance')renderAccountsGrid()">
           </div>
@@ -6039,7 +6041,7 @@ let accountsGroupBy = 'bookie';
 
 function setAccountsStatusFilter(val, skipRender) {
   accountsStatusFilter = val;
-  ['all','live','locked','archived','balance'].forEach(v => {
+  ['all','live','locked','archived','unchecked','negative','balance'].forEach(v => {
     document.getElementById('accfilter-status-'+v).classList.toggle('active', v === val);
   });
   if (!skipRender) renderAccountsGrid();
@@ -6065,6 +6067,9 @@ function accountPassesFilters(a) {
   if (accountsStatusFilter === 'live' && !(a.status === 'good' || a.status === 'restricted')) return false;
   if (accountsStatusFilter === 'locked' && a.status !== 'locked') return false;
   if (accountsStatusFilter === 'archived' && a.status !== 'closed') return false;
+  // To check: live accounts holding money whose "Balance Checked" box isn't ticked.
+  if (accountsStatusFilter === 'unchecked' && !((a.status === 'good' || a.status === 'restricted') && a.bookie !== 'Shop' && !a.balance_checked && (a.balance||0) > 0.004)) return false;
+  if (accountsStatusFilter === 'negative' && !(a.status !== 'closed' && a.bookie !== 'Shop' && (a.balance||0) < -0.004)) return false;
   if (accountsStatusFilter === 'balance') {
     const threshold = parseFloat(document.getElementById('accfilter-balance-amount').value) || 0;
     if (!((a.balance||0) > threshold)) return false;
