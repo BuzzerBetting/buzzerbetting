@@ -498,7 +498,9 @@ router.post('/accounts', (req, res) => {
 
 // POST /api/ledger/accounts/publish — the new Account Entry flow. No Sheet writes at all —
 // this is a pure database operation, since the old Accounts-sheet grid concept is retired.
-// body (single):  { account_id, bookie, bank, balance? }
+// body (single):  { account_id, bookie, bank, balance?, deposit? }
+// deposit: true = the starting balance is money just sent from the bank, so it is logged as the
+// account's first deposit; otherwise it was already in the account and the bank is untouched.
 // body (bulk):    { accounts: [ { account_id, bookie, bank, balance? }, ... ] }
 // `bank` maps to the `profile` column (repurposed). Every entry is validated independently;
 // bulk requests return a per-row result so one bad ID doesn't block the rest of the batch.
@@ -516,10 +518,18 @@ router.post('/accounts/publish', (req, res) => {
       if (idError) { results.push({ ok: false, account_id, bookie, error: idError }); continue; }
       try {
         const startBal = parseFloat(balance) || 0;
-        const info = db.prepare(
-          `INSERT INTO accounts (account_id, profile, bookie, status, balance, starting_balance, balance_checked) VALUES (?, ?, ?, 'good', ?, ?, 1)`
-        ).run(account_id, bank, bookie, startBal, startBal);
-        results.push({ ok: true, account_id, bookie, id: info.lastInsertRowid });
+        const isDeposit = entry.deposit === true && startBal > 0;
+        const id = db.transaction(() => {
+          const newId = db.prepare(
+            `INSERT INTO accounts (account_id, profile, bookie, status, balance, starting_balance, balance_checked) VALUES (?, ?, ?, 'good', ?, ?, 1)`
+          ).run(account_id, bank, bookie, startBal, isDeposit ? 0 : startBal).lastInsertRowid;
+          if (isDeposit) {
+            db.prepare(`INSERT INTO deposits (account_id, amount, balance_after) VALUES (?, ?, ?)`).run(newId, startBal, startBal);
+            db.prepare(`UPDATE banks SET starting_balance = starting_balance - ? WHERE name = ?`).run(startBal, bank);
+          }
+          return newId;
+        })();
+        results.push({ ok: true, account_id, bookie, id, deposited: isDeposit ? startBal : 0 });
       } catch (err) {
         results.push({ ok: false, account_id, bookie, error: err.message });
       }

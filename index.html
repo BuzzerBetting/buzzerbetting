@@ -1793,10 +1793,11 @@ tr.ba-placed > td{background:var(--green-bg) !important}
       <button class="add-btn" onclick="addCardAccountRow()"><i class="ti ti-credit-card"></i> Card</button>
       <button class="add-btn" onclick="addEntryRowWithNextId('D')"><i class="ti ti-trash-x"></i> Disposable</button>
     </div>
-    <div id="entry-rows-header" style="display:none;grid-template-columns:1fr 1fr 110px 32px;gap:10px;margin-bottom:6px">
+    <div id="entry-rows-header" style="display:none;grid-template-columns:1fr 1fr 110px 92px 32px;gap:10px;margin-bottom:6px">
       <div class="lbl" style="margin-bottom:0">ID</div>
       <div class="lbl" style="margin-bottom:0">Bank</div>
       <div class="lbl" style="margin-bottom:0">Starting £</div>
+      <div class="lbl" style="margin-bottom:0">Not a deposit</div>
       <div></div>
     </div>
     <div id="entry-rows"></div>
@@ -1822,7 +1823,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <div class="card card-pad">
     <div class="sec-title" style="margin:0 0 4px;font-size:15px">New Bank</div>
     <div style="font-size:12.5px;color:var(--text2);margin-bottom:14px">
-      A bank's starting balance is the pool new accounts draw from. A starting balance entered on a New Account above is existing float, not a new deposit, so it won't reduce this figure.
+      A bank's starting balance is the pool new accounts draw from. A starting balance entered on a New Account above is taken off the bank as a first deposit, unless you tick "Not a deposit".
     </div>
     <div style="display:grid;grid-template-columns:1fr 140px 100px;gap:10px;align-items:end">
       <div><label class="lbl">Bank name</label><input type="text" id="new-bank-name" placeholder="e.g. Rev 1"></div>
@@ -3617,11 +3618,12 @@ async function addCardAccountRow() {
   const row = document.createElement('div');
   row.className = 'entry-row entry-row-card';
   row.dataset.row = id;
-  row.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 110px 32px;gap:10px;margin-bottom:8px;align-items:center';
+  row.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 110px 92px 32px;gap:10px;margin-bottom:8px;align-items:center';
   row.innerHTML = `
     <select class="entry-id" onchange="onEntryCardRowChange(this)"><option value="">Loading…</option></select>
     <select class="entry-bank" disabled></select>
     <input type="number" class="entry-balance" placeholder="Start £" step="0.01" value="0">
+    <input type="checkbox" class="entry-nodeposit" title="Tick if this money was already in the account" style="width:18px;height:18px;margin:0;justify-self:center">
     <button class="rm-btn" onclick="removeEntryRow(${id})" title="Remove">×</button>`;
   wrap.appendChild(row);
   await refreshOneCardRow(row, bookie);
@@ -3663,11 +3665,12 @@ function addEntryRow() {
   const row = document.createElement('div');
   row.className = 'entry-row';
   row.dataset.row = id;
-  row.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 110px 32px;gap:10px;margin-bottom:8px;align-items:center';
+  row.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 110px 92px 32px;gap:10px;margin-bottom:8px;align-items:center';
   row.innerHTML = `
     <input type="text" class="entry-id" placeholder="ID (e.g. D014)">
     <select class="entry-bank">${bankOptionsHtml()}</select>
     <input type="number" class="entry-balance" placeholder="Start £" step="0.01" value="0">
+    <input type="checkbox" class="entry-nodeposit" title="Tick if this money was already in the account" style="width:18px;height:18px;margin:0;justify-self:center">
     <button class="rm-btn" onclick="removeEntryRow(${id})" title="Remove">×</button>`;
   wrap.appendChild(row);
   return row;
@@ -3710,7 +3713,8 @@ async function submitAccountEntry() {
   const rows = [...document.querySelectorAll('#entry-rows .entry-row')].map(r => ({
     account_id: r.querySelector('.entry-id').value.trim(),
     bank: r.querySelector('.entry-bank').value.trim(),
-    balance: parseFloat(r.querySelector('.entry-balance').value) || 0
+    balance: parseFloat(r.querySelector('.entry-balance').value) || 0,
+    deposit: !r.querySelector('.entry-nodeposit').checked
   }));
   if (!rows.length) { resultsEl.innerHTML = '<div style="color:var(--red);font-size:13px">Add at least one account — click Client or Disposable.</div>'; return; }
   if (rows.some(r => !r.account_id || !r.bank)) { resultsEl.innerHTML = '<div style="color:var(--red);font-size:13px">Every row needs an ID and a bank.</div>'; return; }
@@ -3721,11 +3725,11 @@ async function submitAccountEntry() {
   try {
     const d = await ledgerApi('accounts/publish', {
       method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ accounts: rows.map(r => ({ account_id: r.account_id, bookie, bank: r.bank, balance: r.balance })) })
+      body: JSON.stringify({ accounts: rows.map(r => ({ account_id: r.account_id, bookie, bank: r.bank, balance: r.balance, deposit: r.deposit })) })
     });
     if (!d.ok) { resultsEl.innerHTML = `<div style="color:var(--red);font-size:13px">${d.error||'Something went wrong'}</div>`; return; }
     resultsEl.innerHTML = d.results.map(r => r.ok
-      ? `<div style="padding:6px 0;border-bottom:0.5px solid var(--border);font-size:13px;color:var(--green)"><i class="ti ti-check"></i> ${r.account_id} — ${r.bookie} published</div>`
+      ? `<div style="padding:6px 0;border-bottom:0.5px solid var(--border);font-size:13px;color:var(--green)"><i class="ti ti-check"></i> ${r.account_id} — ${r.bookie} published${r.deposited ? ` · £${r.deposited.toFixed(2)} deposit taken from the bank` : ''}</div>`
       : `<div style="padding:6px 0;border-bottom:0.5px solid var(--border);font-size:13px;color:var(--red)"><i class="ti ti-x"></i> ${r.account_id||'(blank)'} — ${r.error}</div>`
     ).join('');
     if (d.results.some(r => r.ok)) {
@@ -3734,6 +3738,7 @@ async function submitAccountEntry() {
       document.getElementById('entry-rows').innerHTML = '';
       document.getElementById('entry-rows-header').style.display = 'none';
       entryRowId = 0;
+      try { const b = await ledgerApi('banks'); if (b.ok) KNOWN_BANKS = b.banks; } catch (e) {}
     }
   } catch (e) {
     resultsEl.innerHTML = '<div style="color:var(--red);font-size:13px">Network error — could not reach Ledger.</div>';
