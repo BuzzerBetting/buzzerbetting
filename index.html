@@ -6129,11 +6129,16 @@ function renderAccountsGrid() {
     filtered.forEach(a => { (byBookie[a.bookie] = byBookie[a.bookie] || []).push(a); });
     groups = Object.keys(byBookie).sort().map(bookie => {
       const n = byBookie[bookie].length;
+      const balTotal = byBookie[bookie].reduce((t, a) => t + (a.balance || 0), 0);
+      const openTotal = byBookie[bookie].reduce((t, a) => t + (a.open_stake || 0), 0);
+      const money = v => (v < 0 ? '-£' : '£') + Math.abs(v).toLocaleString('en-GB', { maximumFractionDigits: 2 });
       return {
         // Count reflects whatever's currently filtered in (Status filter above) — with
         // Status set to "All" this is every account ever entered for that bookie, live or
         // not, which is what a full bankroll check needs.
-        header: `${escapeHtml(bookie)}<div style="font-weight:400;color:var(--text3);font-size:10.5px;margin-top:2px">(${n} account${n===1?'':'s'})</div>`,
+        header: `${escapeHtml(bookie)}<div style="font-weight:400;color:var(--text3);font-size:10.5px;margin-top:2px">(${n} account${n===1?'':'s'})</div>` +
+          (showBalance ? `<div style="font-size:12px;margin-top:2px">${money(balTotal)}</div>` : '') +
+          (openTotal > 0 ? `<div style="font-size:10.5px;color:#3b82f6;margin-top:1px">+${money(openTotal)} open</div>` : ''),
         cells: sortAccountsForGrid(byBookie[bookie]).map(a => cellHtml(a, a.account_id || '—')).join('')
       };
     });
