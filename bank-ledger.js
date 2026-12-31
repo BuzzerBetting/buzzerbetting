@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS credit_cards (
 );
 `);
 try { db.exec(`ALTER TABLE bank_entries ADD COLUMN card TEXT`); } catch (e) { /* already exists */ }
+// from_statement: added off an uploaded bank statement (statements.js).
+try { db.exec(`ALTER TABLE bank_entries ADD COLUMN from_statement INTEGER NOT NULL DEFAULT 0`); } catch (e) { /* already exists */ }
 // Every bank that existed before owners did is Jordan's (the bookie accounts' banks).
 db.prepare(`UPDATE banks SET owner = 'Jordan' WHERE owner IS NULL`).run();
 const BANK_USERS = ['Jordan', 'Kieran'];
@@ -180,7 +182,10 @@ function cardDelta(e) {
 }
 function apply(e, sign) {
   const up = db.prepare(`UPDATE banks SET starting_balance = starting_balance + ? WHERE name = ?`);
-  for (const [bank, d] of effects(e)) up.run(sign * d, bank);
+  // A statement entry dated before the bank's real balance was set is already inside that figure:
+  // it moves the opening balance back instead, leaving today's balance alone.
+  const back = db.prepare(`UPDATE banks SET opening_balance = ROUND(opening_balance - ?, 2) WHERE name = ? AND opening_at IS NOT NULL AND date(opening_at) > date(?)`);
+  for (const [bank, d] of effects(e)) if (!(e.from_statement && back.run(sign * d, bank, e.date).changes)) up.run(sign * d, bank);
   const cd = cardDelta(e);
   if (cd && e.card) db.prepare(`UPDATE credit_cards SET owed = ROUND(owed + ?, 2) WHERE name = ?`).run(sign * cd, e.card);
 }
@@ -229,9 +234,9 @@ const addEntry = db.transaction((owner, b) => {
     if (type === 'to_person' && !person) throw new Error('Who was it sent to?');
   }
   const date = b.date ? String(b.date).replace('T', ' ').slice(0, 19) : null;
-  const info = db.prepare(`INSERT INTO bank_entries (bank, type, category_id, to_bank, person, amount, note, date, created_by, card)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?)`)
-    .run(bank, type, categoryId, toBank, person, amount, (b.note || '').trim(), date, username || null, card);
+  const info = db.prepare(`INSERT INTO bank_entries (bank, type, category_id, to_bank, person, amount, note, date, created_by, card, from_statement)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?, ?)`)
+    .run(bank, type, categoryId, toBank, person, amount, (b.note || '').trim(), date, username || null, card, b.from_statement ? 1 : 0);
   const row = db.prepare(`SELECT * FROM bank_entries WHERE id = ?`).get(info.lastInsertRowid);
   apply(row, 1);
   return row;
@@ -373,6 +378,7 @@ function renameBank(oldName, newName) {
   db.prepare(`UPDATE bank_entries SET bank = ? WHERE bank = ?`).run(newName, oldName);
   db.prepare(`UPDATE bank_entries SET to_bank = ? WHERE to_bank = ?`).run(newName, oldName);
   db.prepare(`UPDATE bank_checks SET bank = ? WHERE bank = ?`).run(newName, oldName);
+  try { db.prepare(`UPDATE statement_lines SET account = ? WHERE account = ?`).run('bank:' + newName, 'bank:' + oldName); } catch (e) { /* table absent */ }
 }
 
 // A bank of the user's own. Names are unique across everyone (banks.name is the key).
@@ -385,6 +391,15 @@ function addBank(owner, name) {
 function nameTaken(name) {
   return !!(db.prepare(`SELECT 1 FROM banks WHERE name = ?`).get(name) || db.prepare(`SELECT 1 FROM credit_cards WHERE name = ?`).get(name));
 }
+
+// One-off (2026-12-31, user): Jordan's Wise account and NatWest credit card.
+db.transaction(() => {
+  if (db.prepare(`SELECT 1 FROM bank_ledger_meta WHERE key = 'wise_natwest'`).get()) return;
+  const taken = n => db.prepare(`SELECT 1 FROM banks WHERE name = ?`).get(n) || db.prepare(`SELECT 1 FROM credit_cards WHERE name = ?`).get(n);
+  if (!taken('Wise')) db.prepare(`INSERT INTO banks (name, starting_balance, owner) VALUES ('Wise', 0, 'Jordan')`).run();
+  if (!taken('NatWest')) db.prepare(`INSERT INTO credit_cards (owner, name, owed) VALUES ('Jordan', 'NatWest', 0)`).run();
+  db.prepare(`INSERT INTO bank_ledger_meta (key, value) VALUES ('wise_natwest', datetime('now'))`).run();
+})();
 
 // ---- credit cards ----
 function listCards(owner) {

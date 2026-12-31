@@ -367,6 +367,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
 
 <!-- HOME -->
 <div id="view-home">
+  <div id="home-card-due" role="alert" style="display:none;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber);border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:14px"></div>
   <div id="home-fotmob-warn" role="alert" style="display:none;background:var(--red-bg);color:var(--red);border:1px solid var(--red);border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:13px;line-height:1.5"></div>
   <div class="greeting">
     <button onclick="toggleTheme()" id="theme-toggle-btn" title="Toggle dark mode" style="position:absolute;top:0;right:0;background:var(--surface);border:0.5px solid var(--border);border-radius:50%;width:38px;height:38px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:16px;color:var(--text2)">
@@ -6252,6 +6253,7 @@ function syncJordanOnly() {
   const isBankUser = CURRENT_USERNAME === 'Jordan' || CURRENT_USERNAME === 'Kieran';
   document.querySelectorAll('.bank-user-only').forEach(el => { el.style.display = isBankUser ? (el.dataset.show || 'block') : 'none'; });
   if (isJordan) refreshBalanceErrorBadge();
+  refreshCardDue();
   refreshFotmobWarn();
 }
 async function refreshFotmobWarn() {
@@ -8208,7 +8210,7 @@ function renderMoneyTabs() {
   const errN = (MONEY.errors && MONEY.errors.open) || 0;
   const tabs = [['add', '<i class="ti ti-plus"></i> Add'], ['history', '<i class="ti ti-list"></i> History'], ['spending', '<i class="ti ti-chart-pie"></i> Spending'],
     ['errors', `<i class="ti ti-alert-triangle"></i> Errors${errN ? ` <span style="background:var(--red);color:#fff;border-radius:9px;padding:0 6px;font-size:10.5px">${errN}</span>` : ''}`],
-    ['categories', '<i class="ti ti-tags"></i> Categories']];
+    ['statements', '<i class="ti ti-file-upload"></i> Statements'], ['categories', '<i class="ti ti-tags"></i> Categories']];
   document.getElementById('money-tabs').innerHTML = tabs.map(([k, l]) => mBtn(MONEY_TAB === k, `setMoneyTab('${k}')`, l)).join('');
 }
 function setMoneyTab(t) { MONEY_TAB = t; MONEY_EDIT = null; renderMoneyTabs(); renderMoneyTab(); }
@@ -8218,6 +8220,7 @@ function renderMoneyTab() {
   if (MONEY_TAB === 'spending') return loadMoneySpending();
   if (MONEY_TAB === 'errors') return loadMoneyErrors();
   if (MONEY_TAB === 'categories') return renderMoneyCategories();
+  if (MONEY_TAB === 'statements') return renderStatements();
 }
 
 // ---- quick payment entry (2026-10-16) ----
@@ -8508,6 +8511,240 @@ async function payDelete(id) {
   const d = await ledgerApi('money/entries/' + id, { method: 'DELETE' });
   if (!d || !d.ok) { alert((d && d.error) || 'Could not delete.'); return; }
   await payRefresh();
+}
+
+// ---- NatWest card reminder (2026-12-31, user): due the 16th, shown to Jordan from the 15th ----
+const CARD_DUE = { card: 'NatWest', from: 15, until: 22 };
+async function refreshCardDue() {
+  const el = document.getElementById('home-card-due');
+  if (!el) return;
+  const now = new Date(), day = now.getDate();
+  if (CURRENT_USERNAME !== 'Jordan' || day < CARD_DUE.from || day > CARD_DUE.until) { el.style.display = 'none'; return; }
+  try {
+    const [m, e] = await Promise.all([ledgerApi('money'), ledgerApi('money/entries?type=card&limit=100')]);
+    if (!m || !m.ok || !e || !e.ok) return;
+    const since = mLocalNow().slice(0, 8) + '10';
+    const card = (m.cards || []).find(c => c.name === CARD_DUE.card);
+    if (!card || e.entries.some(x => x.type === 'card_payment' && x.card === CARD_DUE.card && x.date.slice(0, 10) >= since)) { el.style.display = 'none'; return; }
+    const when = day === 15 ? 'is due tomorrow (16th)' : day === 16 ? 'is due today' : 'was due on the 16th and has no payment logged';
+    el.innerHTML = `<div style="font-weight:700;margin-bottom:8px"><i class="ti ti-credit-card"></i> Pay off the ${escapeHtml(card.name)} card: it ${when}${card.owed > 0 ? ` · owes ${mGbp(card.owed)}` : ''}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="card-due-bank" style="width:auto;min-width:200px;padding:8px 10px;font-size:13px"><option value="">Paid from which account?</option>${m.banks.map(b => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)} (${mGbp(b.balance)})</option>`).join('')}</select>
+        <input type="number" id="card-due-amount" step="0.01" min="0" inputmode="decimal" placeholder="Amount £" value="${card.owed > 0 ? card.owed : ''}" style="width:130px;padding:8px 10px;font-size:13px">
+        <button onclick="payCardDue()" style="background:var(--brand);color:#fff;border:none;border-radius:var(--radius);padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Log payment</button>
+      </div>`;
+    el.style.display = 'block';
+  } catch (err) { /* keep whatever is showing */ }
+}
+async function payCardDue() {
+  const bank = document.getElementById('card-due-bank').value;
+  const amount = parseFloat(document.getElementById('card-due-amount').value);
+  if (!bank) { alert('Pick the account paying the card.'); return; }
+  if (!(amount > 0)) { alert('Enter the amount.'); return; }
+  const d = await ledgerApi('money/entries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'card_payment', bank, card: CARD_DUE.card, amount }) });
+  if (!d || !d.ok) { alert((d && d.error) || 'Could not save.'); return; }
+  await refreshCardDue();
+  alert(`Logged ${mGbp(amount)} from ${bank} to ${CARD_DUE.card}.`);
+}
+
+// ---- bank statement matching (2026-12-31) ----
+let ST = { account: '', review: null, file: null, map: null, flip: false, msg: '', show: 'open' };
+function stCsv(text) {
+  text = text.replace(/^\uFEFF/, '');
+  const first = text.split(/\r?\n/, 1)[0];
+  const sep = [',', ';', '\t'].reduce((a, b) => first.split(b).length > first.split(a).length ? b : a);
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+function stDate(s) {
+  s = String(s || '').trim();
+  const pad = n => String(n).padStart(2, '0');
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+  m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);   // UK day first
+  if (m && +m[2] <= 12) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${pad(m[2])}-${pad(m[1])}`;
+  m = s.match(/^(\d{1,2})[ -]([A-Za-z]{3})[A-Za-z]*[ -,]+(\d{2,4})/);
+  if (m) { const mo = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(m[2].toLowerCase()) / 3 + 1; if (mo) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${pad(mo)}-${pad(m[1])}`; }
+  return '';
+}
+function stNum(s) {
+  let t = String(s == null ? '' : s).replace(/[£,\s]|GBP/g, '');
+  if (!t) return null;
+  const neg = /^\(.*\)$/.test(t) || /DR$/i.test(t);
+  const n = parseFloat(t.replace(/[()]|DR$|CR$/gi, ''));
+  return isNaN(n) ? null : neg ? -Math.abs(n) : n;
+}
+function stGuess(header) {
+  const find = (...res) => { for (const re of res) { const i = header.findIndex(h => re.test(h.trim())); if (i >= 0) return i; } return -1; };
+  return {
+    date: find(/^completed date$/i, /^transaction date$/i, /^date$/i, /date/i),
+    desc: find(/^description$/i, /transaction description/i, /^name$/i, /merchant|payee|narrative|details|reference|memo/i),
+    amount: find(/^amount$/i, /^value$/i, /^amount \(gbp\)$/i, /^amount(?!.*(fee|local))/i),
+    out: find(/^money out$/i, /debit|paid out|money out|withdrawn/i),
+    in: find(/^money in$/i, /credit amount|^credit$|paid in|money in|deposited/i),
+    fee: find(/^fee$/i), balance: find(/balance/i), state: find(/^state$/i), currency: find(/^currency$/i),
+  };
+}
+// CSV rows → {date, amount, desc, balance}, + money in / − money out.
+function stRows() {
+  const { rows, head } = ST.file, m = ST.map;
+  return rows.slice(head + 1).map(r => {
+    if (m.state >= 0 && r[m.state] && !/complete/i.test(r[m.state])) return null;
+    if (m.currency >= 0 && r[m.currency] && r[m.currency].trim().toUpperCase() !== 'GBP') return null;
+    let amount = m.amount >= 0 ? stNum(r[m.amount]) : null;
+    if (amount === null) {
+      const o = m.out >= 0 ? stNum(r[m.out]) : null, i = m.in >= 0 ? stNum(r[m.in]) : null;
+      amount = o === null && i === null ? null : Math.abs(i || 0) - Math.abs(o || 0);
+    }
+    const date = stDate(r[m.date]);
+    if (!date || amount === null) return null;
+    if (ST.flip) amount = -amount;
+    if (m.fee >= 0) amount -= Math.abs(stNum(r[m.fee]) || 0);
+    return { date, amount: Math.round(amount * 100) / 100, desc: m.desc >= 0 ? (r[m.desc] || '').trim() : '', balance: m.balance >= 0 ? stNum(r[m.balance]) : null };
+  }).filter(r => r && r.amount);
+}
+function stAccounts() { return MONEY.banks.filter(b => b.name !== 'Cash').map(b => ['bank:' + b.name, b.name]).concat((MONEY.cards || []).map(c => ['card:' + c.name, c.name + ' (credit card)'])); }
+async function stPick(account) { ST = { account, review: null, file: null, map: null, flip: false, msg: '', show: 'open' }; renderStatements(); if (account) await stLoad(); }
+async function stLoad() {
+  const d = await ledgerApi('money/statements?account=' + encodeURIComponent(ST.account));
+  ST.review = d && d.ok ? d.review : null;
+  if (!d || !d.ok) ST.msg = (d && d.error) || 'Could not load.';
+  renderStatements();
+}
+async function stFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (!/\.(csv|tsv|txt)$/i.test(f.name)) { ST.msg = 'Only CSV exports can be read for now. Download the statement as CSV from the bank.'; renderStatements(); return; }
+  const rows = stCsv(await f.text());
+  const head = rows.findIndex(r => r.some(c => /date/i.test(c)) && r.some(c => /amount|value|debit|credit|money|paid/i.test(c)));
+  if (head < 0) { ST.msg = 'Could not find the column headings in that file. Send me the file and I will add its layout.'; renderStatements(); return; }
+  ST.file = { name: f.name, rows, head };
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('st-map-' + ST.account) || 'null'); } catch (e) {}
+  const header = rows[head];
+  ST.map = saved && saved.header === header.join('|') ? saved.map : stGuess(header);
+  ST.flip = !!(saved && saved.header === header.join('|') && saved.flip);
+  ST.msg = '';
+  renderStatements();
+}
+async function stImport() {
+  const rows = stRows();
+  if (!rows.length) { alert('No transactions can be read with those columns.'); return; }
+  localStorage.setItem('st-map-' + ST.account, JSON.stringify({ header: ST.file.rows[ST.file.head].join('|'), map: ST.map, flip: ST.flip }));
+  const d = await ledgerApi('money/statements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account: ST.account, rows }) });
+  if (!d || !d.ok) { alert((d && d.error) || 'Upload failed.'); return; }
+  ST.msg = `Added ${d.result.added} transactions${d.result.duplicates ? `, ${d.result.duplicates} already uploaded` : ''}.`;
+  ST.file = null;
+  await stLoad();
+}
+async function stAct(id, body) {
+  const d = await ledgerApi('money/statements/lines/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!d || !d.ok) { alert((d && d.error) || 'Could not save.'); return; }
+  const m = await ledgerApi('money');
+  if (m && m.ok) { MONEY = m; renderMoneyBanks(); }
+  await stLoad();
+}
+function stIgnore(id) { const note = prompt('Why ignore this line? (optional)', ''); if (note !== null) stAct(id, { action: 'ignore', note }); }
+function stMatchPick(id, sel) { if (sel.value) stAct(id, { action: 'match', ref: sel.value }); }
+// "Add to ledger" — the choice is 'cat:<id>', 'transfer:<bank>', 'card:<card>' or 'from:<bank>'.
+function stAdd(id) {
+  const v = document.getElementById('st-add-' + id).value;
+  if (!v) { alert('Pick what it was.'); return; }
+  const i = v.indexOf(':'), k = v.slice(0, i), x = v.slice(i + 1);
+  stAct(id, k === 'cat' ? { action: 'add', category_id: Number(x) } : k === 'transfer' ? { action: 'add', type: 'transfer', other: x } : { action: 'add', type: 'card_payment', other: x });
+}
+function stAddOptions(l) {
+  const isCard = ST.account.startsWith('card:'), name = ST.account.slice(5);
+  const opt = (v, t) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`;
+  const cats = MONEY.categories.filter(c => c.kind === (l.amount < 0 ? 'out' : 'in'));
+  let h = '<option value="">What was it?</option>';
+  if (isCard && l.amount > 0) h += `<optgroup label="Card payment">${MONEY.banks.map(b => opt('from:' + b.name, 'Paid from ' + b.name)).join('')}</optgroup>`;
+  if (!isCard) {
+    const others = MONEY.banks.filter(b => b.name !== name);
+    h += `<optgroup label="${l.amount < 0 ? 'Transfer to' : 'Transfer from'}">${others.map(b => opt('transfer:' + b.name, b.name)).join('')}</optgroup>`;
+    if (l.amount < 0 && (MONEY.cards || []).length) h += `<optgroup label="Pay off a card">${MONEY.cards.map(c => opt('card:' + c.name, c.name)).join('')}</optgroup>`;
+  }
+  return h + `<optgroup label="${l.amount < 0 ? 'Money out' : 'Money in'}">${cats.map(c => opt('cat:' + c.id, c.name)).join('')}</optgroup>`;
+}
+async function stDeleteEntry(ref) {
+  if (!confirm('Delete this ledger entry? Its balance change is undone.')) return;
+  const d = await ledgerApi('money/entries/' + ref.split(':')[1], { method: 'DELETE' });
+  if (!d || !d.ok) { alert((d && d.error) || 'Could not delete.'); return; }
+  const m = await ledgerApi('money');
+  if (m && m.ok) { MONEY = m; renderMoneyBanks(); }
+  await stLoad();
+}
+async function stFixAmount(ref, amount, lineId) {
+  if (!confirm(`Change the ledger entry to ${mGbp(amount)} to match the statement?`)) return;
+  const d = await ledgerApi('money/entries/' + ref.split(':')[1], { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount }) });
+  if (!d || !d.ok) { alert((d && d.error) || 'Could not save.'); return; }
+  await stAct(lineId, { action: 'match', ref });
+}
+async function stConfirmWithdrawal(id, lineId) {
+  if (!confirm('Confirm this withdrawal as received?')) return;
+  const d = await ledgerApi(`withdrawals/${id}/confirm`, { method: 'PATCH' });
+  if (!d || !d.ok) { alert((d && d.error) || 'Could not confirm.'); return; }
+  await stAct(lineId, { action: 'match', ref: 'wd:' + id });
+}
+const stBtn = (onclick, label) => `<button onclick="${onclick}" style="padding:5px 10px;font-size:12px;border:.5px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);cursor:pointer;font-family:inherit">${label}</button>`;
+const stAmt = a => `<span style="font-weight:700;color:${a < 0 ? 'var(--red)' : 'var(--green)'}">${mSgn(a)}</span>`;
+function stOpenLine(l) {
+  const sug = l.suggestions.map(s => {
+    if (s.kind === 'pending') return `<div>${escapeHtml(s.label)} ${stBtn(`stConfirmWithdrawal(${s.id}, ${l.id})`, 'Confirm and match')}</div>`;
+    const why = s.kind === 'date' ? 'Same amount, different date' : s.kind === 'amount' ? 'Looks incorrect: amount differs' : 'Looks incorrect: opposite direction';
+    const fix = s.kind === 'amount' && s.ref.startsWith('entry:') ? stBtn(`stFixAmount('${s.ref}', ${Math.abs(l.amount)}, ${l.id})`, 'Fix ledger amount') : '';
+    const use = s.kind === 'date' ? stBtn(`stAct(${l.id}, {action:'match', ref:'${s.ref}'})`, 'Match') : '';
+    return `<div><span style="color:var(--amber)">${why}:</span> ${escapeHtml(s.date)} ${mSgn(s.amount)} ${escapeHtml(s.label)} ${fix} ${use}</div>`;
+  }).join('');
+  return `<div style="border-top:.5px solid var(--border);padding:10px 0">
+    <div style="display:flex;justify-content:space-between;gap:10px;font-size:13px"><div><span style="color:var(--text2)">${escapeHtml(l.date)}</span> ${escapeHtml(l.description)}</div>${stAmt(l.amount)}</div>
+    ${sug ? `<div style="font-size:12px;margin-top:5px;display:flex;flex-direction:column;gap:4px">${sug}</div>` : '<div style="font-size:12px;margin-top:3px;color:var(--red)">Missing from the ledger</div>'}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;align-items:center">
+      <select id="st-add-${l.id}" style="width:auto;max-width:230px;padding:5px 8px;font-size:12px">${stAddOptions(l)}</select>${stBtn(`stAdd(${l.id})`, 'Add to ledger')}
+      ${l.candidates.length ? `<select onchange="stMatchPick(${l.id}, this)" style="width:auto;max-width:260px;padding:5px 8px;font-size:12px"><option value="">Match to existing…</option>${l.candidates.map(c => `<option value="${c.ref}">${escapeHtml(`${c.date} ${mSgn(c.amount)} ${c.label}`)}</option>`).join('')}</select>` : ''}
+      ${stBtn(`stIgnore(${l.id})`, 'Ignore')} ${stBtn(`stAct(${l.id}, {action:'delete'})`, 'Remove line')}
+    </div>
+  </div>`;
+}
+function renderStatements() {
+  const body = document.getElementById('money-tab-body');
+  if (!body || MONEY_TAB !== 'statements') return;
+  let h = `<div class="card card-pad" style="margin-bottom:12px"><div class="lbl" style="margin-bottom:6px">Which account is the statement for?</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${stAccounts().map(([v, t]) => payChip(ST.account === v, `stPick(${payArg(v)})`, escapeHtml(t))).join('')}</div>
+    ${ST.account ? `<div style="margin-top:10px"><label class="lbl">Upload statement (CSV)</label><input type="file" accept=".csv,.tsv,.txt" onchange="stFile(this)"></div>` : ''}
+    ${ST.msg ? `<div style="font-size:12.5px;margin-top:8px;color:var(--text2)">${escapeHtml(ST.msg)}</div>` : ''}</div>`;
+  if (ST.file) {
+    const header = ST.file.rows[ST.file.head], rows = stRows();
+    const sel = (k, label) => `<div><label class="lbl">${label}</label><select onchange="ST.map.${k}=Number(this.value);renderStatements()" style="width:auto;font-size:12px;padding:5px 8px"><option value="-1">None</option>${header.map((x, i) => `<option value="${i}" ${ST.map[k] === i ? 'selected' : ''}>${escapeHtml(x)}</option>`).join('')}</select></div>`;
+    h += `<div class="card card-pad" style="margin-bottom:12px"><div class="lbl" style="margin-bottom:6px">Check the columns for ${escapeHtml(ST.file.name)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${sel('date', 'Date')}${sel('desc', 'Description')}${sel('amount', 'Amount')}${sel('out', 'or Money out')}${sel('in', 'and Money in')}${sel('balance', 'Balance')}</div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:8px"><input type="checkbox" ${ST.flip ? 'checked' : ''} onchange="ST.flip=this.checked;renderStatements()" style="width:auto;margin:0"> Flip signs (use if spending shows as money in)</label>
+      <div style="margin:8px 0;font-size:12.5px">${rows.slice(0, 5).map(r => `<div>${r.date} ${stAmt(r.amount)} ${escapeHtml(r.desc)}</div>`).join('') || '<span style="color:var(--red)">Nothing readable with these columns.</span>'}</div>
+      <button onclick="stImport()" style="background:var(--brand);color:#fff;border:none;border-radius:var(--radius);padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Upload ${rows.length} transactions</button></div>`;
+  }
+  const r = ST.review;
+  if (ST.account && r && r.counts.lines) {
+    const tabs = [['open', `To review (${r.counts.open})`], ['missing', `In ledger, not on statement (${r.notOnStatement.length})`], ['matched', `Matched (${r.counts.matched})`], ['ignored', `Ignored (${r.counts.ignored})`]];
+    let list = '';
+    if (ST.show === 'open') list = r.open.map(stOpenLine).join('') || '<div style="font-size:13px;color:var(--green)">Every statement line is accounted for.</div>';
+    if (ST.show === 'missing') list = r.notOnStatement.map(m => `<div style="border-top:.5px solid var(--border);padding:8px 0;display:flex;justify-content:space-between;gap:10px;font-size:13px">
+        <div><span style="color:var(--text2)">${m.date}</span> ${escapeHtml(m.label)}</div><div>${stAmt(m.amount)} ${m.ref.startsWith('entry:') ? stBtn(`stDeleteEntry('${m.ref}')`, 'Delete entry') : ''}</div></div>`).join('') || '<div style="font-size:13px;color:var(--green)">Nothing extra in the ledger for these dates.</div>';
+    if (ST.show === 'matched' || ST.show === 'ignored') list = r[ST.show].map(l => `<div style="border-top:.5px solid var(--border);padding:8px 0;display:flex;justify-content:space-between;gap:10px;font-size:13px">
+        <div><span style="color:var(--text2)">${l.date}</span> ${escapeHtml(l.description)}<div style="font-size:11.5px;color:var(--text3)">${escapeHtml(l.movement ? `${l.movement.date} · ${l.movement.label}${Math.abs(l.movement.amount - l.amount) > 0.005 ? ' · ledger says ' + mSgn(l.movement.amount) : ''}` : l.note || '')}</div></div>
+        <div style="white-space:nowrap">${stAmt(l.amount)} ${stBtn(`stAct(${l.id}, {action:'reopen'})`, 'Undo')}</div></div>`).join('');
+    h += `<div class="card card-pad"><div style="font-size:12.5px;color:var(--text2);margin-bottom:8px">Statement lines ${r.range.from} to ${r.range.to}${r.statementBalance ? ` · statement balance ${mGbp(r.statementBalance.balance)} on ${r.statementBalance.date}` : ''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${tabs.map(([k, t]) => payChip(ST.show === k, `ST.show='${k}';renderStatements()`, t)).join('')}</div>${list}</div>`;
+  }
+  body.innerHTML = h;
 }
 
 // Money → Add tab is the same quick form.

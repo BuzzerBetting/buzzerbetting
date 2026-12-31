@@ -1073,6 +1073,14 @@ router.delete('/money/quick-adds/:id', requireBankUser, moneyTry(req => { bankLe
 router.get('/money/report', requireBankUser, moneyTry(req => ({ report: bankLedger.report(req.username, req.query.months) })));
 router.post('/money/categories', requireBankUser, moneyTry(req => ({ id: bankLedger.addCategory(req.username, req.body || {}) })));
 router.patch('/money/categories/:id', requireBankUser, moneyTry(req => { bankLedger.editCategory(req.username, Number(req.params.id), req.body || {}); }));
+// Bank statement matching (statements.js), scoped to the logged-in user's own banks and cards.
+const statements = (() => {
+  try { return require('./statements'); }
+  catch (e) { console.error('[money] statements not loaded:', e.message); return null; }
+})();
+router.get('/money/statements', requireBankUser, moneyTry(req => ({ review: statements.review(req.username, req.query.account) })));
+router.post('/money/statements', requireBankUser, moneyTry(req => ({ result: statements.importLines(req.username, req.body && req.body.account, req.body && req.body.rows) })));
+router.post('/money/statements/lines/:id', requireBankUser, moneyTry(req => { statements.lineAction(req.username, req.params.id, req.body || {}); }));
 router.get('/money/errors', requireBankUser, moneyTry(req => ({
   summary: balanceIntegrity.summary(req.username, 'banks'),
   rows: balanceIntegrity.listErrors(req.query.status, 500, req.username, 'banks'),
