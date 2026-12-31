@@ -1381,6 +1381,16 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   </div>
 
   <div class="card card-pad" style="margin-bottom:16px">
+    <div class="sec-title" style="margin:0 0 12px;font-size:15px">Businesses</div>
+    <div id="bankroll-business-list" style="margin-bottom:10px"></div>
+    <div style="display:grid;grid-template-columns:1fr 100px 32px;gap:8px">
+      <input type="text" id="bankroll-business-label" placeholder="Business name">
+      <input type="number" id="bankroll-business-amount" step="0.01" placeholder="£">
+      <button class="add-btn" onclick="submitBankrollManual('business')" title="Save"><i class="ti ti-plus"></i></button>
+    </div>
+  </div>
+
+  <div class="card card-pad" style="margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
       <div class="sec-title" style="margin:0;font-size:15px">Debts</div>
       <button class="add-btn" onclick="addDebtPerson()"><i class="ti ti-plus"></i> Add person</button>
@@ -7432,7 +7442,7 @@ function renderBankrollKpis() {
 }
 
 function renderBankrollManualLists() {
-  ['savings','pension','misc'].forEach(cat => {
+  ['savings','pension','misc','business'].forEach(cat => {
     const items = BANKROLL_DATA.manual.filter(m => m.category === cat);
     const el = document.getElementById('bankroll-'+cat+'-list');
     if (!items.length) { el.innerHTML = '<div style="color:var(--text3);font-size:12.5px">Nothing added yet.</div>'; return; }
@@ -8216,6 +8226,8 @@ function renderMoneyTabs() {
   const tabs = [['add', '<i class="ti ti-plus"></i> Add'], ['history', '<i class="ti ti-list"></i> History'], ['spending', '<i class="ti ti-chart-pie"></i> Spending'],
     ['errors', `<i class="ti ti-alert-triangle"></i> Errors${errN ? ` <span style="background:var(--red);color:#fff;border-radius:9px;padding:0 6px;font-size:10.5px">${errN}</span>` : ''}`],
     ['statements', '<i class="ti ti-file-upload"></i> Statements'], ['categories', '<i class="ti ti-tags"></i> Categories']];
+  if (CURRENT_USERNAME === 'Jordan') tabs.push(['assets', '<i class="ti ti-building-bank"></i> Net assets']);
+  else if (MONEY_TAB === 'assets') MONEY_TAB = 'add';
   document.getElementById('money-tabs').innerHTML = tabs.map(([k, l]) => mBtn(MONEY_TAB === k, `setMoneyTab('${k}')`, l)).join('');
 }
 function setMoneyTab(t) { MONEY_TAB = t; MONEY_EDIT = null; renderMoneyTabs(); renderMoneyTab(); }
@@ -8226,6 +8238,66 @@ function renderMoneyTab() {
   if (MONEY_TAB === 'errors') return loadMoneyErrors();
   if (MONEY_TAB === 'categories') return renderMoneyCategories();
   if (MONEY_TAB === 'statements') return renderStatements();
+  if (MONEY_TAB === 'assets') return loadNetAssets();
+}
+
+// ---- net assets (2026-12-31): everything owned, separate from the betting funds movement ----
+let NET_ASSETS = null;
+const NET_SECTIONS = [['business', 'Businesses', 'Business name'], ['savings', 'Savings', 'e.g. Trading 212'], ['pension', 'Pensions', 'e.g. Personal pension'], ['misc', 'Other', 'e.g. PayPal']];
+async function loadNetAssets() {
+  const body = document.getElementById('money-tab-body');
+  const d = await ledgerApi('money/net-assets');
+  if (MONEY_TAB !== 'assets') return;
+  if (!d || !d.ok) { body.innerHTML = `<div class="card card-pad" style="color:var(--red)">${escapeHtml((d && d.error) || 'Could not load.')}</div>`; return; }
+  NET_ASSETS = d;
+  const row = (label, value, extra) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:.5px solid var(--border);font-size:13px"><span>${label}</span><span style="display:flex;align-items:center;gap:8px;font-weight:600;color:${value < 0 ? 'var(--red)' : 'var(--text)'}">${extra || mGbp(value)}</span></div>`;
+  const section = ([cat, title, hint]) => {
+    const items = d.manual.filter(m => m.category === cat);
+    return `<div class="card card-pad">
+      <div style="display:flex;justify-content:space-between;font-weight:700;margin-bottom:8px"><span>${title}</span><span>${mGbp(d.totals[cat] || 0)}</span></div>
+      ${items.map(m => row(escapeHtml(m.label), m.amount, `<span style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" onclick="netEdit(${m.id})">${mGbp(m.amount)}</span><span class="rm-btn" style="cursor:pointer" onclick="netRemove(${m.id})" title="Remove">×</span>`)).join('') || '<div style="color:var(--text3);font-size:12.5px">Nothing added yet.</div>'}
+      <div style="display:grid;grid-template-columns:1fr 100px 32px;gap:8px;margin-top:8px">
+        <input type="text" id="net-${cat}-label" placeholder="${hint}">
+        <input type="number" id="net-${cat}-amount" step="0.01" placeholder="£" onkeydown="if(event.key==='Enter')netAdd('${cat}')">
+        <button class="add-btn" onclick="netAdd('${cat}')" title="Save"><i class="ti ti-plus"></i></button>
+      </div>
+    </div>`;
+  };
+  body.innerHTML = `
+    <div class="card card-pad" style="margin-bottom:10px">
+      <div style="font-size:12px;color:var(--text3);font-weight:600">Net assets</div>
+      <div style="font-size:24px;font-weight:700;margin-bottom:8px">${mGbp(d.netAsset)}</div>
+      ${row('Betting funds (banks + bookie accounts)', d.liquid)}
+      ${NET_SECTIONS.map(([cat, title]) => row(title, d.totals[cat] || 0)).join('')}
+      ${row('Debts (owed to you, less what you owe)', d.debtTotal)}
+      ${d.cardOwed ? row('Credit card owed', -d.cardOwed) : ''}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px">${NET_SECTIONS.map(section).join('')}</div>`;
+}
+async function netSave(category, label, amount) {
+  const d = await ledgerApi('bankroll/manual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category, label, amount }) });
+  if (!d || !d.ok) { alert((d && d.error) || 'Could not save.'); return; }
+  await loadNetAssets();
+}
+function netAdd(cat) {
+  const label = document.getElementById(`net-${cat}-label`).value.trim();
+  const amount = parseFloat(document.getElementById(`net-${cat}-amount`).value);
+  if (!label || isNaN(amount)) { alert('Enter a name and an amount.'); return; }
+  netSave(cat, label, amount);
+}
+function netEdit(id) {
+  const m = NET_ASSETS.manual.find(x => x.id === id);
+  const input = prompt(`Update "${m.label}":`, m.amount);
+  if (input === null) return;
+  const amount = parseFloat(input);
+  if (isNaN(amount)) { alert('Enter a valid amount.'); return; }
+  netSave(m.category, m.label, amount);
+}
+async function netRemove(id) {
+  if (!confirm(`Remove "${NET_ASSETS.manual.find(x => x.id === id).label}"?`)) return;
+  const d = await ledgerApi('bankroll/manual/' + id, { method: 'DELETE' });
+  if (!d || !d.ok) { alert((d && d.error) || 'Could not remove.'); return; }
+  await loadNetAssets();
 }
 
 // ---- quick payment entry (2026-10-16) ----

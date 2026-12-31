@@ -1065,6 +1065,12 @@ router.get('/money', requireBankUser, moneyTry(req => ({
   people: bankLedger.people(req.username),
   errors: balanceIntegrity ? balanceIntegrity.summary(req.username, 'banks') : null,
 })));
+// Net assets tab: Jordan only (the manual lines and debts aren't split by owner).
+router.get('/money/net-assets', requireBankUser, (req, res) => {
+  if (req.username !== 'Jordan') return res.status(403).json({ ok: false, error: 'Not available.' });
+  try { res.json({ ok: true, ...computeBankrollFigures() }); }
+  catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
 router.get('/money/entries', requireBankUser, moneyTry(req => ({ entries: bankLedger.listEntries(req.username, req.query) })));
 router.post('/money/entries', requireBankUser, moneyTry(req => ({ entry: bankLedger.addEntry(req.username, req.body || {}) })));
 router.patch('/money/entries/:id', requireBankUser, moneyTry(req => { bankLedger.editEntry(req.username, Number(req.params.id), req.body || {}); }));
@@ -2887,12 +2893,14 @@ function computeLiquidBankroll() {
 function computeBankrollFigures() {
   const liquid = computeLiquidBankroll();
   const manual = db.prepare(`SELECT * FROM bankroll_manual ORDER BY category, label`).all();
-  const totals = { savings: 0, pension: 0, misc: 0 };
+  const totals = { savings: 0, pension: 0, misc: 0, business: 0 };
   manual.forEach(m => { if (totals[m.category] !== undefined) totals[m.category] += m.amount; });
   const debts = db.prepare(`SELECT * FROM debts ORDER BY name`).all();
   const debtTotal = debts.reduce((s, d) => s + d.balance, 0);
-  const netAsset = liquid + totals.savings + totals.pension + totals.misc + debtTotal;
-  return { liquid, manual, totals, debts, debtTotal, netAsset };
+  // Jordan's credit cards come off net assets (the card_payment already leaves the banks).
+  const cardOwed = bankLedger ? bankLedger.listCards('Jordan').reduce((s, c) => s + c.owed, 0) : 0;
+  const netAsset = liquid + totals.savings + totals.pension + totals.misc + totals.business + debtTotal - cardOwed;
+  return { liquid, manual, totals, debts, debtTotal, cardOwed, netAsset };
 }
 
 // Takes a monthly snapshot if today is the last day of the month (or later) and this month
@@ -2941,7 +2949,7 @@ router.get('/bankroll', (req, res) => {
 router.post('/bankroll/manual', (req, res) => {
   try {
     const { category, label, amount } = req.body;
-    if (!['savings', 'pension', 'misc'].includes(category)) return res.status(400).json({ ok: false, error: 'category must be savings, pension, or misc' });
+    if (!['savings', 'pension', 'misc', 'business'].includes(category)) return res.status(400).json({ ok: false, error: 'category must be savings, pension, misc, or business' });
     if (!label || !label.trim()) return res.status(400).json({ ok: false, error: 'label is required' });
     const amt = parseFloat(amount) || 0;
     const existing = db.prepare(`SELECT id FROM bankroll_manual WHERE category = ? AND label = ?`).get(category, label.trim());
