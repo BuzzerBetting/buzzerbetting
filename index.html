@@ -6025,6 +6025,7 @@ function accountsBalanceTotalsByBank() {
   const byBank = {};
   ALL_ACCOUNTS.forEach(a => {
     if (a.status === 'closed') return; // archived accounts don't count toward a live total
+    if (a.bookie === 'Shop') return; // shop money is cash, counted in the Cash bank itself
     const key = a.profile || 'Unknown';
     byBank[key] = (byBank[key] || 0) + (a.balance || 0);
   });
@@ -6092,10 +6093,10 @@ function renderAccountsGrid() {
     const openStake = a.open_stake || 0;
     const idleDays = a.is_dormant && a.last_activity ? Math.floor((Date.now() - new Date(a.last_activity).getTime()) / 86400000) : null;
     return `<div class="live-accts-cell" style="background:${cfg.bg};color:${cfg.color}" onclick="openAccountModal(${a.id})" title="${a.is_dormant ? `Dormant — no activity for ${idleDays} days` : ''}">
-      <div class="id">${escapeHtml(mainLabel)}${a.bookie === 'SkyBet' && !a.freeze_gubbed ? '<span title="Good for freeze" style="display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:#2563eb;color:#fff;font-size:9px;line-height:1;margin-left:4px;vertical-align:middle">✓</span>' : ''}${!a.balance_checked && (a.status === 'good' || a.status === 'restricted') ? '<span title="Balance not checked" style="display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:#f97316;color:#fff;font-size:9px;line-height:1;margin-left:4px;vertical-align:middle">✓</span>' : ''}</div>
-      ${showBalance ? `<div class="bal">£${(a.balance||0).toLocaleString('en-GB',{minimumFractionDigits:0,maximumFractionDigits:2})}</div>` : ''}
+      <div class="id">${escapeHtml(mainLabel)}${a.bookie === 'SkyBet' && !a.freeze_gubbed ? '<span title="Good for freeze" style="display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:#2563eb;color:#fff;font-size:9px;line-height:1;margin-left:4px;vertical-align:middle">✓</span>' : ''}${!a.balance_checked && a.bookie !== 'Shop' && (a.status === 'good' || a.status === 'restricted') ? '<span title="Balance not checked" style="display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:50%;background:#f97316;color:#fff;font-size:9px;line-height:1;margin-left:4px;vertical-align:middle">✓</span>' : ''}</div>
+      ${showBalance && a.bookie !== 'Shop' ? `<div class="bal">£${(a.balance||0).toLocaleString('en-GB',{minimumFractionDigits:0,maximumFractionDigits:2})}</div>` : ''}
       ${a.is_dormant ? `<div style="font-size:9px;font-weight:600">Dormant · ${idleDays}d</div>` : ''}
-      ${showOpenStake && openStake>0 ? `<div style="font-size:10px;color:#3b82f6;font-weight:600">+£${openStake.toLocaleString('en-GB',{maximumFractionDigits:2})} open</div>` : ''}
+      ${(showOpenStake || a.bookie === 'Shop') && openStake>0 ? `<div style="font-size:10px;color:#3b82f6;font-weight:600">+£${openStake.toLocaleString('en-GB',{maximumFractionDigits:2})} open</div>` : ''}
       ${showBank && !suppressBank ? `<div style="font-size:10px;color:var(--text3)">${escapeHtml(a.profile)}</div>` : ''}
       ${showNotes && a.note_text ? `<div style="font-size:10px;color:var(--text2);margin-top:3px;text-align:left;line-height:1.3">${escapeHtml(a.note_text)}</div>`
         : (showBalance || showOpenStake || showBank) && a.has_notes ? `<div style="font-size:9px;color:var(--text3);margin-top:2px"><i class="ti ti-note"></i> Note added</div>` : ''}
@@ -6137,7 +6138,7 @@ function renderAccountsGrid() {
         // Status set to "All" this is every account ever entered for that bookie, live or
         // not, which is what a full bankroll check needs.
         header: `${escapeHtml(bookie)}<div style="font-weight:400;color:var(--text3);font-size:10.5px;margin-top:2px">(${n} account${n===1?'':'s'})</div>` +
-          (showBalance ? `<div style="font-size:12px;margin-top:2px">${money(balTotal)}</div>` : '') +
+          (showBalance && bookie !== 'Shop' ? `<div style="font-size:12px;margin-top:2px">${money(balTotal)}</div>` : '') +
           (openTotal > 0 ? `<div style="font-size:10.5px;color:#3b82f6;margin-top:1px">+${money(openTotal)} open</div>` : ''),
         cells: sortAccountsForGrid(byBookie[bookie]).map(a => cellHtml(a, a.account_id || '—')).join('')
       };
