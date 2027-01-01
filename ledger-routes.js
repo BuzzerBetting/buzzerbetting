@@ -212,6 +212,12 @@ router.get('/strategy-prefs', (req, res) => {
   const row = db.prepare(`SELECT prefs FROM user_strategy_prefs WHERE username = ?`).get(req.username);
   let prefs = {};
   if (row) { try { prefs = JSON.parse(row.prefs) || {}; } catch (e) { prefs = {}; } }
+  // 2027-01-01 (user): Jordan's full-Kelly bankroll is always 10% of the liquid bankroll.
+  if (req.username === 'Jordan') {
+    const liquid = computeLiquidBankroll();
+    prefs.liquidBr = Math.round(liquid * 100) / 100;
+    prefs.kellyBank = (liquid * 0.10).toFixed(2);
+  }
   res.json({ ok: true, prefs });
 });
 

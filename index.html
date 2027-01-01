@@ -1220,6 +1220,11 @@ tr.ba-placed > td{background:var(--green-bg) !important}
   <button class="back wide" onclick="backToLedgerHub()"><i class="ti ti-arrow-left"></i> Ledger</button>
   <div class="sec-title wide">Accounts</div>
 
+  <div class="card card-pad wide jordan-only" style="display:none;margin-bottom:16px">
+    <div style="font-size:12px;color:var(--text3);font-weight:600">Liquid BR</div>
+    <div id="acc-liquid-br" style="font-size:24px;font-weight:700">—</div>
+  </div>
+
   <div class="card card-pad wide" style="margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
       <div style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1" onclick="toggleAccountsAddForm()">
@@ -4358,8 +4363,9 @@ async function toggleKellyPanel(e) {
   try {
     const d = await ledgerApi('strategy-prefs');
     const prefs = (d && d.ok && d.prefs) || {};
-    if (KELLY_EDITED) return; // user already typing — don't overwrite them
     if (!d || !d.ok) return;
+    applyAutoKelly(prefs);
+    if (KELLY_EDITED) return; // user already typing — don't overwrite them
     // Always take this user's saved values (blank if none) so nothing carries over between logins.
     bank.value = prefs.kellyBank != null ? prefs.kellyBank : '';
     frac.value = (prefs.kellyFrac != null && prefs.kellyFrac !== '') ? prefs.kellyFrac : '1.0';
@@ -4382,11 +4388,7 @@ function calcKelly(persist) {
         } })
       }).catch(() => {});
     }, 700);
-    // Re-label any per-row Kelly stakes already revealed.
-    document.querySelectorAll('button[data-kelly]').forEach(b => {
-      const key = decodeURIComponent(b.dataset.kelly);
-      if (KELLY_ROW_SHOWN.has(key)) b.outerHTML = kellyRowBtn(key, +b.dataset.odds, +b.dataset.fair);
-    });
+    relabelKellyRows();
   }
   const out = document.getElementById('kelly-stake'), det = document.getElementById('kelly-detail');
   document.getElementById('kelly-evgbp').textContent = '';
@@ -4407,6 +4409,44 @@ function calcKelly(persist) {
   // Expected profit if the full recommended stake goes on: stake x (odds/fair - 1).
   document.getElementById('kelly-evgbp').textContent = `EV +£${(stake * evPct / 100).toFixed(2)} if full stake placed`;
 }
+
+function relabelKellyRows() {
+  document.querySelectorAll('button[data-kelly]').forEach(b => {
+    const key = decodeURIComponent(b.dataset.kelly);
+    if (KELLY_ROW_SHOWN.has(key)) b.outerHTML = kellyRowBtn(key, +b.dataset.odds, +b.dataset.fair);
+  });
+}
+
+// ---- Auto bankroll (2027-01-01, user) ----
+// For Jordan the server sets kellyBank to 10% of the liquid bankroll (prefs.liquidBr is only sent
+// then), so the bankroll boxes are read-only and follow it. Everyone else types their own.
+function applyAutoKelly(prefs) {
+  const auto = prefs.liquidBr != null;
+  ['kelly-bank', 'kel-bank', 'kc-bank'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.readOnly = auto;
+    el.title = auto ? '10% of your liquid bankroll' : '';
+    if (auto) el.value = prefs.kellyBank;
+  });
+  if (!auto) return;
+  const frac = document.getElementById('kelly-frac');
+  if (!frac.value) frac.value = prefs.kellyFrac || '1.0';
+  KELLY_SETTINGS = { bank: +prefs.kellyBank, frac: +frac.value || 1 };
+  const br = document.getElementById('acc-liquid-br');
+  if (br) br.textContent = '£' + prefs.liquidBr.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+async function refreshAutoKelly() {
+  if (CURRENT_USERNAME !== 'Jordan') return;
+  try {
+    const d = await ledgerApi('strategy-prefs');
+    if (!d || !d.ok || !d.prefs) return;
+    applyAutoKelly(d.prefs);
+    calcKelly();
+    relabelKellyRows();
+  } catch (e) { /* keep the last figure */ }
+}
+setInterval(refreshAutoKelly, 60000);
 
 // ---- Per-row Kelly button (2026-10-03) — Normal +EV, Arbs, DNFs, NFL TDs ----
 // Uses the header calculator's bankroll + fraction (this user's saved strategy-prefs, or
@@ -6019,6 +6059,7 @@ function toggleAccountsAddForm() {
 }
 
 async function renderAccountsSummaryRow() {
+  refreshAutoKelly();
   const showBanks = document.getElementById('toggle-show-bankbalances').checked;
   const showLocked = document.getElementById('toggle-show-lockedfunds').checked;
   const showPending = document.getElementById('toggle-show-pendingwithdrawals').checked;
@@ -6265,6 +6306,7 @@ let BAL_ERR_STATUS = 'open', BAL_ERR_ROWS = [], BAL_ERR_OPEN = {};
 function syncJordanOnly() {
   const isJordan = CURRENT_USERNAME === 'Jordan';
   document.querySelectorAll('.jordan-only').forEach(el => { el.style.display = isJordan ? (el.dataset.show || 'block') : 'none'; });
+  if (isJordan) refreshAutoKelly(); else applyAutoKelly({});
   const isBankUser = CURRENT_USERNAME === 'Jordan' || CURRENT_USERNAME === 'Kieran';
   document.querySelectorAll('.bank-user-only').forEach(el => { el.style.display = isBankUser ? (el.dataset.show || 'block') : 'none'; });
   if (isJordan) refreshBalanceErrorBadge();
@@ -12892,6 +12934,7 @@ function calcEvMain(){
 let kellyFrac=1;
 let kellyBankrollLoaded=false;
 async function initKelly(){
+  if(CURRENT_USERNAME==='Jordan'){await refreshAutoKelly();document.getElementById('kel-bank-note').textContent='10% of your liquid bankroll';calcKellyMain();return;}
   if(kellyBankrollLoaded)return;
   const mainUrl=localStorage.getItem('bb_main_url');
   if(!mainUrl)return;
@@ -12941,6 +12984,7 @@ function decToFrac(d){const pr=1000;const n=Math.round((d-1)*pr);const g=gcd(Mat
 function decToAm(d){return d>=2?'+'+Math.round((d-1)*100):''+Math.round(-100/(d-1));}
 let kellyCorrBankrollLoaded=false;
 async function initKellyCorr(){
+  if(CURRENT_USERNAME==='Jordan'){await refreshAutoKelly();document.getElementById('kc-bank-note').textContent='10% of your liquid bankroll';calcKellyCorr();return;}
   if(kellyCorrBankrollLoaded)return;
   const mainUrl=localStorage.getItem('bb_main_url');
   if(!mainUrl)return;
