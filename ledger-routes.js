@@ -2887,7 +2887,9 @@ router.put('/custom-sheets/:key', (req, res) => {
 function computeLiquidBankroll() {
   const bankTotal = db.prepare(`SELECT COALESCE(SUM(starting_balance),0) t FROM banks WHERE owner IS NULL OR owner = 'Jordan'`).get().t;
   const accountTotal = db.prepare(`SELECT COALESCE(SUM(balance),0) t FROM accounts WHERE status NOT IN ('closed')`).get().t;
-  return bankTotal + accountTotal;
+  // Withdrawals not yet landed in a bank are still ours (2027-01-01, user).
+  const pendingTotal = db.prepare(`SELECT COALESCE(SUM(amount),0) t FROM withdrawals WHERE status = 'pending'`).get().t;
+  return bankTotal + accountTotal + pendingTotal;
 }
 
 function computeBankrollFigures() {
