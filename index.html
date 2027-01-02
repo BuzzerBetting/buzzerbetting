@@ -18548,6 +18548,8 @@ function fairsSourceNoCalcReason(bet, source) {
     + (others.length ? ` (${others.map(([s, v]) => `${FAIRS_SOURCE_LABEL[s]} fair ${Number(v).toFixed(2)}`).join(', ')})` : '');
 }
 function applyFairsSource(list, source) {
+  // 2027-01-02 (user): under the BFEX source, a row with no usable BFEX fair isn't shown at all.
+  if (source === 'bfex') list = list.filter(bet => bet.bfexFair != null && isFinite(bet.bfexFair));
   return list.map(bet => {
     if (bet.noCalc) return bet; // e.g. 6 Yard Box — never had a fair-odds model in the first place
     const f = fairsSourceFairValue(bet, source);
