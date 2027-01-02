@@ -2219,10 +2219,11 @@ router.patch('/bets/:id/bettype', (req, res) => {
     if (!['Normal', 'Free Bet'].includes(betType)) return res.status(400).json({ ok: false, error: 'betType must be Normal or Free Bet' });
     const fields = JSON.parse(bet.fields);
     fields['Bet Type'] = betType;
-    if (typeof fields.Odds === 'number' && typeof fields.Fairs === 'number' && bet.total_stake > 0) {
+    const fairVal = fields.Fairs ?? fields['Fair Odds'];
+    if (typeof fields.Odds === 'number' && typeof fairVal === 'number' && fairVal > 0 && bet.total_stake > 0) {
       fields['EV'] = +(betType === 'Free Bet'
-        ? bet.total_stake * (fields.Odds - 1) / fields.Fairs
-        : bet.total_stake * (fields.Odds / fields.Fairs - 1)
+        ? bet.total_stake * (fields.Odds - 1) / fairVal
+        : bet.total_stake * (fields.Odds / fairVal - 1)
       ).toFixed(2);
     }
     db.prepare(`UPDATE bets SET fields = ? WHERE id = ?`).run(JSON.stringify(fields), req.params.id);
@@ -2429,10 +2430,11 @@ router.patch('/bets/:id/settle', (req, res) => {
     }
 
     // Bet Type corrected (Offers Normal <-> Free Bet) — recompute EV with the right formula.
-    if (extraFields['Bet Type'] && typeof parsed.Odds === 'number' && typeof parsed.Fairs === 'number' && bet.total_stake > 0) {
+    const fairVal = parsed.Fairs ?? parsed['Fair Odds'];
+    if (extraFields['Bet Type'] && typeof parsed.Odds === 'number' && typeof fairVal === 'number' && fairVal > 0 && bet.total_stake > 0) {
       parsed['EV'] = +(freeBet
-        ? bet.total_stake * (parsed.Odds - 1) / parsed.Fairs
-        : bet.total_stake * (parsed.Odds / parsed.Fairs - 1)
+        ? bet.total_stake * (parsed.Odds - 1) / fairVal
+        : bet.total_stake * (parsed.Odds / fairVal - 1)
       ).toFixed(2);
     }
 

@@ -3833,7 +3833,7 @@ async function loadAccountSummary() {
 const GSM_BET_MARKETS = ['Header', 'OTB', 'Headed SOT', 'OTB SOT', 'Left Foot SOT', 'Right Foot SOT', 'Assist', 'Left Foot Goal', 'Right Foot Goal', 'Inside Box Goal', 'Inside Box SOT', '6 Yard Box'];
 
 const BET_TYPE_CONFIG = {
-  'Value':            { layout:'standard', bookie:true, bookieFieldKey:'Bookie', fields:[{key:'Bet Description',label:'Bet description',type:'text'}], oddsMode:'pairedBlended' },
+  'Value':            { layout:'standard', bookie:true, bookieFieldKey:'Bookie', freeBetTick:true, fields:[{key:'Bet Description',label:'Bet description',type:'text'}], oddsMode:'pairedBlended' },
   'Keithbot':         { layout:'standard', bookie:true, bookieFieldKey:'Bookie', fields:[{key:'Player',label:'Player',type:'text'},{key:'Bet',label:'Bet',type:'text'}], oddsMode:'pairedBlended' },
   'American Props':   { layout:'standard', bookie:true, bookieFieldKey:'Bookie', evPercentInput:true, fields:[{key:'Sport',label:'Sport',type:'text'},{key:'Bet',label:'Bet',type:'text'}], oddsMode:'pairedBlended' },
   'Freeze':           { layout:'standard', bookie:true,  fields:[{key:'Targeted Freeze',label:'Targeted Freeze',type:'text'}], oddsMode:'pairedBlended', oddsLabel:'Acca odds', singleLegOnly:true },
@@ -3844,7 +3844,7 @@ const BET_TYPE_CONFIG = {
                         note:'Fair odds aren\u2019t captured here — this bet is priced at the off (BFEX SP), so EV is calculated at settlement, not at entry.' },
   // Racing Bot (2026-12-05) — filled from the 247 Auto Bettor CSV export (rbImport), not the add form.
   'Racing Bot':       { layout:'standard', bookie:true, bookieFieldKey:'Bookie', fields:[{key:'Race',label:'Race',type:'text'},{key:'Runner',label:'Runner',type:'text'}], oddsMode:'blendedProfit' },
-  'Corners':          { layout:'standard', bookie:true, bookieFieldKey:'Bookie', fields:[{key:'Team',label:'Team',type:'text'},{key:'Assist',label:'Assist',type:'text'},{key:'Scorer',label:'Scorer',type:'text'}], oddsMode:'blendedProfit' },
+  'Corners':          { layout:'standard', bookie:true, bookieFieldKey:'Bookie', freeBetTick:true, fields:[{key:'Team',label:'Team',type:'text'},{key:'Assist',label:'Assist',type:'text'},{key:'Scorer',label:'Scorer',type:'text'}], oddsMode:'blendedProfit' },
   // Goal SOT Methods — the bets actually taken off the Calculated +EV page, so the columns
   // mirror that page's row: Match / Market / Selection / the AGS-or-SOT fair the method fair
   // was derived from. Odds / Fair Odds / EV £ then come from the generic pairedBlended path,
@@ -5027,6 +5027,7 @@ function selectBetType(type, label) {
       html += `<div><label class="lbl">Bet type</label><select id="bef-betkind" onchange="recalcBetEntryEV()"><option value="Normal">Normal</option><option value="Free Bet">Free Bet</option></select></div>`;
     }
     (cfg.fields||[]).forEach(f => { html += fieldInputHtml(f); });
+    if (cfg.freeBetTick) html += `<div><label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px"><input type="checkbox" id="bef-freebet" onchange="recalcBetEntryEV()"> Free bet stake (stake not returned)</label></div>`;
   }
   fieldsWrap.innerHTML = html;
   if (cfg.bookie) fillBookieSelect('bef-Book');
@@ -5765,7 +5766,8 @@ function recalcBetEntryEV() {
     // at risk). Genuine expected value: P(win) × (Odds-1) × Stake, where P(win) = 1/FairOdds.
     // Always comes out positive, unlike a Normal bet's EV — correctly reflecting that a free
     // bet's downside is always capped at £0.
-    const isFreeBet = cfg.oddsMode === 'pairedSingle' && cfg.hasBetKind && document.getElementById('bef-betkind')?.value === 'Free Bet';
+    const isFreeBet = (cfg.oddsMode === 'pairedSingle' && cfg.hasBetKind && document.getElementById('bef-betkind')?.value === 'Free Bet')
+      || (cfg.freeBetTick && !!document.getElementById('bef-freebet')?.checked);
     const ev = isFreeBet ? stake * (odds - 1) / fair : stake * (odds/fair - 1);
     const profit = stake * (odds - 1);
     if (evEl) setMoneyEl(evEl, ev);
@@ -5829,6 +5831,7 @@ async function submitBetEntry() {
     });
   } else {
     if (cfg.hasBetKind) fields['Bet Type'] = document.getElementById('bef-betkind').value;
+    if (cfg.freeBetTick && document.getElementById('bef-freebet')?.checked) fields['Bet Type'] = 'Free Bet';
     (cfg.fields||[]).forEach(f => {
       const el = document.getElementById('bef-'+f.key.replace(/[^a-zA-Z0-9]/g,'_'));
       if (f.type === 'checkbox') { fields[f.key] = el.checked ? 'Y' : ''; return; }
@@ -10672,7 +10675,7 @@ let btSettleResult = null;
 
 const EACH_WAY_BET_TYPES = ['Dogs + Horses', 'Dogs + Horses (VA)', 'BB Horse', 'BB Golf', 'BB - RTP', 'Racing Bot'];
 
-const BET_TYPE_TOGGLE_TABS = ['Offers (Personal)', 'Offers (VA)', 'Other Bets'];
+const BET_TYPE_TOGGLE_TABS = ['Offers (Personal)', 'Offers (VA)', 'Other Bets', 'Value', 'Corners'];
 
 // The price a Win's P/L is worked out from. Most sheets store it as 'Odds'; Other Bets stores
 // 'Back Odds' (2026-10-27, user-reported: Kutlu 2 shots Win suggested £0 — no Odds field).
