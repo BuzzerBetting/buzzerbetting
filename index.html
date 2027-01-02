@@ -18100,7 +18100,9 @@ async function scanAllCalcEV(statusEl, opts) {
   const pushCalcFeed = (d, isBoost) => {
     if (d && d.status === 'fulfilled') d = d.value;
     if (!d || !d.ok || !Array.isArray(d.bets)) return;
-    d.bets.forEach(b => allEvBets.push({
+    // 2027-01-02 (user): noCalc rows (6 Yard Box prices with no +EV calc: below the edge bar, not
+    // priceable, or on the bench) aren't bets, so they're not shown.
+    d.bets.filter(b => !b.noCalc).forEach(b => allEvBets.push({
       t: b.t, d: b.d, matchId: b.matchId, match: b.match, market: b.mkt, player: b.sel, playerId: b.selId,
       bestFair: b.fair, baseFair: b.baseFair, bookie: b.bk,
       ocOdds: typeof b.odds === 'number' ? b.odds.toFixed(2) : b.odds,
