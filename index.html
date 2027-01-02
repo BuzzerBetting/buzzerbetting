@@ -497,6 +497,7 @@ tr.ba-placed > td{background:var(--green-bg) !important}
 <div id="view-freeze" class="sec" style="display:none">
   <button class="back" id="freeze-back-btn" onclick="backToCalcMenu()"><i class="ti ti-arrow-left"></i> Menu</button>
   <div class="sec-title">Freeze</div>
+  <button class="add-btn" id="freeze-matches-btn" onclick="showSec('matches')" style="display:none;margin-bottom:12px"><i class="ti ti-ball-football"></i> Today's Matches</button>
 
   <div id="freeze-tabs" style="display:flex;gap:4px;flex-wrap:wrap;border-bottom:.5px solid var(--border);margin-bottom:16px"></div>
 
@@ -3481,8 +3482,10 @@ function checkPin(){
 // ── NAVIGATION ──
 // The Freeze role is hard-locked to the Freeze page: any nav call that isn't 'freeze' is
 // rejected here, no matter which code path (home card, init, deep link) triggered it.
+// 2027-01-02 (user): Rhys also gets Today's Matches (with the corner and penalty predictions).
+function freezeHasMatches(){ return CURRENT_USER_ROLE === 'freeze' && CURRENT_USERNAME === 'Rhys'; }
 function freezeRoleBlocks(name){
-  if (CURRENT_USER_ROLE === 'freeze' && name !== 'freeze') {
+  if (CURRENT_USER_ROLE === 'freeze' && name !== 'freeze' && !(name === 'matches' && freezeHasMatches())) {
     if (document.getElementById('view-freeze')) showSec('freeze');
     return true;
   }
@@ -4038,6 +4041,15 @@ function applyRoleRestrictions() {
   if (calcBackBtn) calcBackBtn.style.display = isFreeze ? 'none' : '';
   const freezeBackBtn = document.getElementById('freeze-back-btn');
   if (freezeBackBtn) freezeBackBtn.style.display = isFreeze ? 'none' : ''; // Freeze role can't leave the Freeze page
+  // Rhys's Today's Matches: a button to get there, "Freeze" to get back, and no Edit Leagues
+  // (it changes everyone's league list) or Corner bet stats.
+  const hasMatches = freezeHasMatches();
+  const toMatches = document.getElementById('freeze-matches-btn');
+  if (toMatches) toMatches.style.display = hasMatches ? '' : 'none';
+  const matchesBack = document.querySelector('#view-matches > .back');
+  if (matchesBack) matchesBack.innerHTML = '<i class="ti ti-arrow-left"></i> ' + (hasMatches ? 'Freeze' : 'Menu');
+  const editLeagues = document.querySelector('#view-matches button[onclick="openEditLeaguesModal()"]');
+  if (editLeagues) editLeagues.style.display = isFreeze ? 'none' : 'flex';
   if (!noLedger) startTodoPolling(); // Calculator/Freeze have no Ledger access — polling would just produce repeated 403s
   if (!isFreeze) startCalcEVBackground(); // Calculated +EV re-reads the server feeds every minute (every role with Bet Alerts)
   if (!isFreeze) startNotifPolling(); // header notification bell — every role except Freeze (which is locked to one tool)
@@ -16767,14 +16779,17 @@ let MATCH_PRED_INTERVAL = null;
 // not deleted: true brings back the corner toggles here, the Corner bet stats panel and the Bet
 // Alerts Corners tab. Must match CORNER_PREDICTIONS_ENABLED in ledger-routes.js.
 const CORNER_PREDICTIONS_ENABLED = true;
-function predCornersOn(){ return CORNER_PREDICTIONS_ENABLED && localStorage.getItem('bb_pred_corners') === '1'; }
-function predPensOn(){ return localStorage.getItem('bb_pred_pens') === '1'; }
-function predBetStatsOn(){ return CORNER_PREDICTIONS_ENABLED && localStorage.getItem('bb_pred_bet_stats') === '1'; }
+// Predictions start unticked, except on Rhys's login where they start ticked.
+function predSaved(key){ return localStorage.getItem(key) ?? (freezeHasMatches() ? '1' : '0'); }
+function predCornersOn(){ return CORNER_PREDICTIONS_ENABLED && predSaved('bb_pred_corners') === '1'; }
+function predPensOn(){ return predSaved('bb_pred_pens') === '1'; }
+function predBetStatsOn(){ return CORNER_PREDICTIONS_ENABLED && CURRENT_USER_ROLE !== 'freeze' && localStorage.getItem('bb_pred_bet_stats') === '1'; }
 function predBoostsOn(){ return localStorage.getItem('bb_pred_boosts') !== '0'; } // default ON
 function syncPredToggles(){
   ['pred-corners-toggle', 'pred-bet-stats-toggle'].forEach(id => {
     const lbl = document.getElementById(id)?.closest('label');
-    if (lbl) lbl.style.display = CORNER_PREDICTIONS_ENABLED ? '' : 'none';
+    const hidden = !CORNER_PREDICTIONS_ENABLED || (id === 'pred-bet-stats-toggle' && CURRENT_USER_ROLE === 'freeze');
+    if (lbl) lbl.style.display = hidden ? 'none' : 'flex';
   });
   const c = document.getElementById('pred-corners-toggle'); if (c) c.checked = predCornersOn();
   const p = document.getElementById('pred-pens-toggle'); if (p) p.checked = predPensOn();
